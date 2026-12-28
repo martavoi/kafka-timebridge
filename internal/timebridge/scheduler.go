@@ -96,7 +96,7 @@ func (s *Scheduler) produceBatch(ctx context.Context, batch []StoredMessage, del
 	for _, message := range batch {
 		logger := s.logger.With("where", message.Where, "when", message.When, "backend_key", message.Key)
 		logger.Debug("Producing message...")
-		if err := s.produce(ctx, logger, message, deliveryChan); err != nil {
+		if err := s.produce(message, deliveryChan); err != nil {
 			s.undelivered(ctx, logger, message, err)
 			continue
 		}
@@ -107,30 +107,15 @@ func (s *Scheduler) produceBatch(ctx context.Context, batch []StoredMessage, del
 	return produced
 }
 
-// produce hands one message to the producer, retrying while its queue is full.
-func (s *Scheduler) produce(ctx context.Context, logger *slog.Logger, message StoredMessage, deliveryChan chan kafka.Event) error {
-	kafkaMsg := &kafka.Message{
+// produce hands one message to the producer.
+func (s *Scheduler) produce(message StoredMessage, deliveryChan chan kafka.Event) error {
+	return s.producer.Produce(&kafka.Message{
 		TopicPartition: kafka.TopicPartition{Topic: &message.Where, Partition: kafka.PartitionAny},
 		Key:            message.Message.Key, // Preserve original message key
 		Value:          message.Value,
 		Headers:        kafkaHeaders(message.Headers),
 		Opaque:         message, // The delivery report brings it back
-	}
-
-	produceOp := func() (any, error) {
-		err := s.producer.Produce(kafkaMsg, deliveryChan)
-		if err != nil && !hasCode(err, kafka.ErrQueueFull) {
-			// For non-queue-full errors, don't retry - return a permanent error
-			return nil, backoff.Permanent(err)
-		}
-		return nil, err
-	}
-	notify := func(err error, duration time.Duration) {
-		logger.Warn("Producer queue full, retrying...", "error", err, "next_retry", duration)
-	}
-
-	_, err := backoff.Retry(ctx, produceOp, backoff.WithNotify(notify), backoff.WithBackOff(schedulerBackOff()))
-	return err
+	}, deliveryChan)
 }
 
 // awaitDeliveries reads a delivery report per produced message, and settles
