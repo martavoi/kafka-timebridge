@@ -20,7 +20,7 @@ type MessageDocument struct {
 	Key          []byte          `json:"key"`
 	Value        []byte          `json:"value"`
 	Headers      []MessageHeader `json:"headers"`
-	When         int64           `json:"when"`          // Unix timestamp in seconds for reliable comparison
+	When         int64           `json:"when"` // Unix timestamp in seconds for reliable comparison
 	Where        string          `json:"where"`
 	ClaimedUntil int64           `json:"claimed_until"` // Unix timestamp; 0 = unclaimed
 	ClaimedBy    string          `json:"claimed_by"`    // batch claim UUID, "" when unclaimed
@@ -71,7 +71,7 @@ func (s *Backend) Close() error {
 	return s.cluster.Close(&gocb.ClusterCloseOptions{})
 }
 
-func (s *Backend) Write(ctx context.Context, m timebridge.Message) (*timebridge.StoredMessage, error) {
+func (s *Backend) Write(_ context.Context, m timebridge.Message) (*timebridge.StoredMessage, error) {
 	bucket := s.cluster.Bucket(s.cfg.Bucket)
 	scope := bucket.Scope(s.cfg.Scope)
 	collection := scope.Collection(s.cfg.Collection)
@@ -104,7 +104,7 @@ func (s *Backend) Write(ctx context.Context, m timebridge.Message) (*timebridge.
 	}, nil
 }
 
-func (s *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.StoredMessage, error) {
+func (s *Backend) ReadBatch(_ context.Context, limit int) ([]timebridge.StoredMessage, error) {
 	bucket := s.cluster.Bucket(s.cfg.Bucket)
 	scope := bucket.Scope(s.cfg.Scope)
 	collection := scope.Collection(s.cfg.Collection)
@@ -144,7 +144,7 @@ func (s *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.Stored
 	var docs []timebridge.StoredMessage
 	for rows.Next() {
 		var row struct {
-			Id      string          `json:"id"`
+			ID      string          `json:"id"`
 			Key     []byte          `json:"key"`
 			Value   []byte          `json:"value"`
 			Headers []MessageHeader `json:"headers"`
@@ -167,7 +167,7 @@ func (s *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.Stored
 				When:    time.Unix(row.When, 0).UTC(),
 				Where:   row.Where,
 			},
-			Key: row.Id,
+			Key: row.ID,
 		})
 	}
 
@@ -178,7 +178,7 @@ func (s *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.Stored
 	return docs, rows.Err()
 }
 
-func (s *Backend) Delete(ctx context.Context, key string) error {
+func (s *Backend) Delete(_ context.Context, key string) error {
 	bucket := s.cluster.Bucket(s.cfg.Bucket)
 	scope := bucket.Scope(s.cfg.Scope)
 	collection := scope.Collection(s.cfg.Collection)

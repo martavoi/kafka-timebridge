@@ -24,7 +24,7 @@ func NewBackend() *Backend {
 }
 
 // Write stores a message in memory and returns the stored message with generated key
-func (b *Backend) Write(ctx context.Context, message timebridge.Message) (*timebridge.StoredMessage, error) {
+func (b *Backend) Write(_ context.Context, message timebridge.Message) (*timebridge.StoredMessage, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -41,7 +41,7 @@ func (b *Backend) Write(ctx context.Context, message timebridge.Message) (*timeb
 }
 
 // ReadBatch returns messages that are ready to be delivered (when <= now) ordered by 'When' field in ascending order (oldest first)
-func (b *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.StoredMessage, error) {
+func (b *Backend) ReadBatch(_ context.Context, limit int) ([]timebridge.StoredMessage, error) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -73,7 +73,7 @@ func (b *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.Stored
 }
 
 // Delete removes a message from memory storage
-func (b *Backend) Delete(ctx context.Context, key string) error {
+func (b *Backend) Delete(_ context.Context, key string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 

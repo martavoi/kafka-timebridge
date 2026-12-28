@@ -1,15 +1,99 @@
-# https://golangci-lint.run/docs/configuration/file/
-# errcheck is disabled until a focused cleanup (viper/cobra, Kafka defers, tests).
+# golangci-lint (v2 schema): the standard analyzers plus bug, security and
+# style linters. A finding is fixed in the code, not silenced; nolintlint
+# keeps any //nolint specific and explained. Left off, as there is nothing
+# here for them: ginkgolinter (plain go test), rowserrcheck and sqlclosecheck
+# (no database/sql), spancheck (no tracing).
 version: "2"
 
-run:
-  timeout: 5m
-  go: "1.26"
-
 linters:
-  default: standard
-  disable:
-    - errcheck
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
   enable:
-    - bodyclose
-    - noctx
+    # Bugs
+    - asasalint # []any passed as a single any to a variadic
+    - bidichk # dangerous unicode in source
+    - bodyclose # HTTP response bodies are closed
+    - containedctx # contexts are passed, not kept in structs
+    - contextcheck # contexts are passed on, not made anew
+    - copyloopvar # pre-1.22 loop variable copies
+    - depguard # imports we don't want (settings)
+    - durationcheck # durations multiplied together
+    - errorlint # correct errors.Is/As and %w usage
+    - exhaustive # enum switches cover every value
+    - fatcontext # contexts nested in loops
+    - forcetypeassert # type assertions are checked
+    - gocheckcompilerdirectives # valid //go: directives
+    - makezero # append to a slice made with a length
+    - nilerr # an error checked, then nil returned
+    - nilnesserr # a nil error returned after an err check
+    - nilnil # nil value and nil error together
+    - noctx # HTTP requests carry a context
+    - reassign # package variables of others reassigned
+    - recvcheck # receivers are consistently values or pointers
+    # Security
+    - gosec # injection, unbounded input, weak crypto
+    - nosprintfhostport # host:port joined with net.JoinHostPort
+    # Complexity
+    - gocognit # functions stay readable: nesting costs more than paths
+    - gocyclo # functions stay under 30 paths
+    - nakedret # no naked returns in long functions
+    # Style and modern Go
+    - dupword # repeated words
+    - exptostd # x/exp functions now in the standard library
+    - forbidigo # fmt.Print: output goes to a writer or slog
+    - gochecknoinits # no init functions
+    - gomoddirectives # no replace or retract in go.mod
+    - gocritic # opinionated style/diagnostic checks
+    - iface # no duplicate, empty or unused interfaces
+    - intrange # range over int
+    - mirror # bytes/strings twins
+    - misspell # spelling in comments/strings
+    - modernize # the current Go idiom: min/max, slices, maps, range-over-func
+    - nolintlint # //nolint names its linter and says why
+    - perfsprint # fmt.Sprintf where a conversion does
+    - prealloc # slices whose size is known
+    - predeclared # shadowed builtins
+    - revive # golint successor
+    - sloglint # consistent slog use
+    - unconvert # redundant type conversions
+    - unparam # unused function parameters
+    - usestdlibvars # http.MethodGet, not "GET"
+    - usetesting # t.Context and t.TempDir in tests
+    - wastedassign # assignments never read
+    - whitespace # leading/trailing whitespace
+  settings:
+    depguard:
+      rules:
+        superseded:
+          deny:
+            - pkg: io/ioutil
+              desc: "deprecated: use io and os"
+            - pkg: github.com/pkg/errors
+              desc: "use the standard errors package and fmt.Errorf with %w"
+            - pkg: log$
+              desc: "log with log/slog"
+    gocognit:
+      min-complexity: 30
+    exhaustive:
+      default-signifies-exhaustive: true
+    gocyclo:
+      min-complexity: 30
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+
+# Every finding, none hidden as a repeat.
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

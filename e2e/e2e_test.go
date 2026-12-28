@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -67,7 +68,7 @@ func TestE2E_NoDuplicates(t *testing.T) {
 
 	deliveryTime := time.Now().Add(3 * time.Second)
 	msgKeys := make([]string, msgCount)
-	for i := 0; i < msgCount; i++ {
+	for i := range msgCount {
 		msgKeys[i] = runID + "-" + uuid.New().String()
 		require.NoError(t, producer.Produce(&kafka.Message{
 			TopicPartition: kafka.TopicPartition{Topic: &inputTopic, Partition: kafka.PartitionAny},
@@ -91,11 +92,8 @@ func TestE2E_NoDuplicates(t *testing.T) {
 			continue
 		}
 		key := string(m.Key)
-		for _, k := range msgKeys {
-			if key == k {
-				received[key]++
-				break
-			}
+		if slices.Contains(msgKeys, key) {
+			received[key]++
 		}
 	}
 
@@ -143,7 +141,7 @@ func TestE2E_LoadDistributed(t *testing.T) {
 	// Index expected keys for O(1) lookup
 	deliveryTime := time.Now().Add(3 * time.Second)
 	msgKeys := make(map[string]struct{}, msgCount)
-	for i := 0; i < msgCount; i++ {
+	for range msgCount {
 		key := runID + "-" + uuid.New().String()
 		msgKeys[key] = struct{}{}
 		require.NoError(t, producer.Produce(&kafka.Message{
@@ -378,7 +376,7 @@ func TestE2E_ScheduledOrdering(t *testing.T) {
 	// Collect arrivals in order, tracking actual arrival time
 	deadline := time.Now().Add(30 * time.Second)
 	type arrival struct {
-		key      string
+		key       string
 		arrivedAt time.Time
 	}
 	var arrivals []arrival

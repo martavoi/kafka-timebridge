@@ -2,6 +2,7 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"kafka-timebridge/timebridge"
 	"time"
 
@@ -38,7 +39,6 @@ func NewBackend(cfg timebridge.MongoDBConfig) (*Backend, error) {
 }
 
 func (b *Backend) Connect(ctx context.Context) error {
-
 	// Create client options with explicit timeouts
 	clientOptions := options.Client().
 		ApplyURI(b.cfg.ConnectionString).
@@ -63,8 +63,7 @@ func (b *Backend) Connect(ctx context.Context) error {
 	// Ping to verify connection
 	err = client.Ping(ctx, nil)
 	if err != nil {
-		client.Disconnect(ctx)
-		return err
+		return errors.Join(err, client.Disconnect(ctx))
 	}
 
 	b.client = client
@@ -153,18 +152,19 @@ func (b *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.Stored
 		return nil, err
 	}
 
+	// Nothing to do about a failed close: the batch is read, or its error is returned.
+	defer func() { _ = cursor.Close(readCtx) }()
+
 	var candidateIDs []string
 	for cursor.Next(readCtx) {
 		var row struct {
 			ID string `bson:"_id"`
 		}
 		if err := cursor.Decode(&row); err != nil {
-			cursor.Close(readCtx)
 			return nil, err
 		}
 		candidateIDs = append(candidateIDs, row.ID)
 	}
-	cursor.Close(readCtx)
 	if err := cursor.Err(); err != nil {
 		return nil, err
 	}

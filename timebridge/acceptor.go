@@ -86,24 +86,23 @@ func (a *Acceptor) timebridgeHeaders(headers []kafka.Header) (time.Time, string,
 	return when, where, messageHeaders, nil
 }
 
-// sendToErrorTopic sends the failed message to the error topic with additional error metadata
-func (a *Acceptor) sendToErrorTopic(m *kafka.Message, err error) {
-
-	// Create headers with original message headers plus error metadata
-	headers := make([]kafka.Header, len(m.Headers)+1)
-	copy(headers, m.Headers)
-
-	// Add error metadata header
-	headers = append(headers, kafka.Header{
+// errorTopicHeaders returns the original message headers followed by the error that failed the message
+func errorTopicHeaders(original []kafka.Header, err error) []kafka.Header {
+	headers := make([]kafka.Header, 0, len(original)+1)
+	headers = append(headers, original...)
+	return append(headers, kafka.Header{
 		Key:   HeaderTimebridgeError,
 		Value: []byte(err.Error()),
 	})
+}
 
+// sendToErrorTopic sends the failed message to the error topic with additional error metadata
+func (a *Acceptor) sendToErrorTopic(m *kafka.Message, err error) {
 	errorMsg := &kafka.Message{
 		TopicPartition: kafka.TopicPartition{Topic: &a.errorTopic, Partition: kafka.PartitionAny},
 		Key:            m.Key,
 		Value:          m.Value,
-		Headers:        headers,
+		Headers:        errorTopicHeaders(m.Headers, err),
 	}
 
 	// Send to error topic (fire and forget for simplicity)
@@ -122,97 +121,99 @@ func (a *Acceptor) sendToErrorTopic(m *kafka.Message, err error) {
 }
 
 func (a *Acceptor) Run(ctx context.Context) error {
-	run := true
-	for run {
-		select {
-		case <-ctx.Done():
-			run = false
+	for ctx.Err() == nil {
+		switch e := a.consumer.Poll(a.pollTimeoutMs).(type) {
+		case nil:
+		case *kafka.Message:
+			a.accept(ctx, e)
+		case kafka.Error:
+			if e.IsFatal() {
+				a.logger.Error(e.Error())
+			} else {
+				a.logger.Warn(e.Error())
+			}
 		default:
-			ev := a.consumer.Poll(a.pollTimeoutMs)
-			if ev == nil {
-				continue
-			}
-			switch e := ev.(type) {
-			case *kafka.Message:
-				m := e
-
-				when, where, headers, err := a.timebridgeHeaders(m.Headers)
-				if err != nil {
-					if a.producer != nil && a.errorTopic != "" {
-						a.sendToErrorTopic(m, err)
-						a.logger.Warn("Unable to recognize timebridge headers, moving message to the error topic",
-							"error", err,
-							"message_offset", m.TopicPartition.Offset,
-							"error_topic", a.errorTopic,
-						)
-					} else {
-						a.logger.Warn("Unable to recognize timebridge headers, skipping",
-							"error", err,
-							"message_offset", m.TopicPartition.Offset,
-						)
-					}
-
-					// Store offset to prevent reprocessing this invalid message
-					a.consumer.StoreMessage(m)
-					continue
-				}
-
-				remains := a.remains(when)
-				logger := a.logger.With("when", when, "where", where, "remains", remains)
-
-				writeOp := func() (*StoredMessage, error) {
-					storedMessage, err := a.backendWriter.Write(ctx, Message{
-						Key:     m.Key,
-						Value:   m.Value,
-						Headers: headers,
-						When:    when,
-						Where:   where,
-					})
-
-					return storedMessage, err
-				}
-
-				notify := func(err error, duration time.Duration) {
-					logger.Error("Failed to write message to backend", "error", err, "next_retry", duration)
-				}
-
-				backoffStrategy := backoff.NewExponentialBackOff()
-				backoffStrategy.InitialInterval = 2 * time.Second
-				backoffStrategy.Multiplier = 1.5
-				backoffStrategy.MaxInterval = 8 * time.Second
-
-				storedMessage, err := backoff.Retry(ctx, writeOp, backoff.WithBackOff(backoffStrategy), backoff.WithNotify(notify), backoff.WithMaxTries(5))
-				if err != nil {
-					logger.Error("Failed to write message to backend after retries",
-						"error", err,
-						"message_offset", m.TopicPartition.Offset,
-					)
-
-					// Send to error topic if configured
-					if a.producer != nil && a.errorTopic != "" {
-						a.sendToErrorTopic(m, err)
-					}
-
-					// Store offset to prevent reprocessing this failed message
-					a.consumer.StoreMessage(m)
-					continue
-				}
-
-				logger = logger.With("backend_key", storedMessage.Key)
-
-				a.consumer.StoreMessage(m)
-				logger.Info("Received scheduled message")
-			case kafka.Error:
-				if e.IsFatal() {
-					a.logger.Error(e.Error())
-				} else {
-					a.logger.Warn(e.Error())
-				}
-			default:
-				a.logger.Debug("Ignored event", "event", e)
-			}
+			a.logger.Debug("Ignored event", "event", e)
 		}
 	}
 
 	return nil
+}
+
+// accept stores a message in the backend, or moves it to the error topic (if
+// configured) when it can't be. Only then is its offset stored, so a message
+// is redelivered if the process stops before either.
+func (a *Acceptor) accept(ctx context.Context, m *kafka.Message) {
+	when, where, headers, err := a.timebridgeHeaders(m.Headers)
+	if err != nil {
+		a.logger.Warn("Unable to recognize timebridge headers, skipping",
+			"error", err,
+			"message_offset", m.TopicPartition.Offset,
+		)
+		a.reject(m, err)
+		return
+	}
+
+	logger := a.logger.With("when", when, "where", where, "remains", a.remains(when))
+
+	storedMessage, err := a.write(ctx, logger, Message{
+		Key:     m.Key,
+		Value:   m.Value,
+		Headers: headers,
+		When:    when,
+		Where:   where,
+	})
+	if ctx.Err() != nil && err != nil {
+		logger.Warn("Stopped before the message was written, it will be redelivered",
+			"message_offset", m.TopicPartition.Offset)
+		return
+	}
+	if err != nil {
+		logger.Error("Failed to write message to backend after retries",
+			"error", err,
+			"message_offset", m.TopicPartition.Offset,
+		)
+		a.reject(m, err)
+		return
+	}
+
+	a.storeOffset(m)
+	logger.Info("Received scheduled message", "backend_key", storedMessage.Key)
+}
+
+// write stores the message in the backend, retrying with backoff.
+func (a *Acceptor) write(ctx context.Context, logger *slog.Logger, message Message) (*StoredMessage, error) {
+	writeOp := func() (*StoredMessage, error) {
+		return a.backendWriter.Write(ctx, message)
+	}
+	notify := func(err error, duration time.Duration) {
+		logger.Error("Failed to write message to backend", "error", err, "next_retry", duration)
+	}
+
+	backoffStrategy := backoff.NewExponentialBackOff()
+	backoffStrategy.InitialInterval = 2 * time.Second
+	backoffStrategy.Multiplier = 1.5
+	backoffStrategy.MaxInterval = 8 * time.Second
+
+	return backoff.Retry(ctx, writeOp, backoff.WithBackOff(backoffStrategy), backoff.WithNotify(notify), backoff.WithMaxTries(5))
+}
+
+// reject sends a message that can't be scheduled to the error topic, if
+// configured, and moves past it.
+func (a *Acceptor) reject(m *kafka.Message, err error) {
+	if a.producer != nil && a.errorTopic != "" {
+		a.sendToErrorTopic(m, err)
+	}
+	a.storeOffset(m)
+}
+
+// storeOffset marks the message as processed: its offset goes with the next
+// commit. A failure (such as a partition just revoked) means a redelivery.
+func (a *Acceptor) storeOffset(m *kafka.Message) {
+	if _, err := a.consumer.StoreMessage(m); err != nil {
+		a.logger.Warn("Failed to store offset, the message may be redelivered",
+			"error", err,
+			"message_offset", m.TopicPartition.Offset,
+		)
+	}
 }

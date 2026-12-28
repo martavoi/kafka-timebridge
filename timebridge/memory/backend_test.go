@@ -131,7 +131,7 @@ func TestBackend_ReadBatch_Ordering(t *testing.T) {
 	}
 
 	// Store all messages
-	var documentKeys []string
+	documentKeys := make([]string, 0, len(messages))
 	for _, msg := range messages {
 		stored, err := backend.Write(ctx, msg)
 		require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestBackend_ReadBatch_Ordering(t *testing.T) {
 
 	// Clean up
 	for _, key := range documentKeys {
-		backend.Delete(ctx, key)
+		assert.NoError(t, backend.Delete(ctx, key))
 	}
 }
 
@@ -209,7 +209,7 @@ func TestBackend_WriteWithoutKey(t *testing.T) {
 		assert.Equal(t, 1, backend.Len())
 
 		// Cleanup
-		backend.Delete(ctx, storedMessage.Key)
+		assert.NoError(t, backend.Delete(ctx, storedMessage.Key))
 	})
 }
 
@@ -247,7 +247,7 @@ func TestBackend_WriteEmptyMessage(t *testing.T) {
 		assert.Equal(t, 1, backend.Len())
 
 		// Cleanup
-		backend.Delete(ctx, storedMessage.Key)
+		assert.NoError(t, backend.Delete(ctx, storedMessage.Key))
 	})
 }
 
@@ -287,7 +287,7 @@ func TestBackend_ConcurrentAccess(t *testing.T) {
 		numWriters := 10
 		done := make(chan struct{}, numWriters)
 
-		for i := 0; i < numWriters; i++ {
+		for i := range numWriters {
 			go func(id int) {
 				defer func() { done <- struct{}{} }()
 
@@ -304,7 +304,7 @@ func TestBackend_ConcurrentAccess(t *testing.T) {
 		}
 
 		// Wait for all writers to complete
-		for i := 0; i < numWriters; i++ {
+		for range numWriters {
 			<-done
 		}
 
@@ -327,7 +327,7 @@ func TestBackend_Clear(t *testing.T) {
 	ctx := context.Background()
 
 	// Add some messages
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		message := timebridge.Message{
 			Key:   []byte("test-key"),
 			Value: []byte("test message"),

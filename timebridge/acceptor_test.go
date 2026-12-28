@@ -1,6 +1,7 @@
 package timebridge
 
 import (
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -244,4 +245,16 @@ func TestAcceptor_timebridgeHeaders_MinusFiveTimezone(t *testing.T) {
 	expectedTime, _ := time.Parse(time.RFC3339, "2024-01-01T12:00:00Z")
 	assert.True(t, when.UTC().Equal(expectedTime),
 		"Timezone -05:00 should convert correctly to UTC")
+}
+
+func TestErrorTopicHeaders(t *testing.T) {
+	original := []kafka.Header{{Key: "trace-id", Value: []byte("abc")}}
+
+	headers := errorTopicHeaders(original, errors.New("boom"))
+
+	// Exactly the original headers and the error: no blank header between them.
+	assert.Equal(t, []kafka.Header{
+		{Key: "trace-id", Value: []byte("abc")},
+		{Key: HeaderTimebridgeError, Value: []byte("boom")},
+	}, headers)
 }

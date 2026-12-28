@@ -3,6 +3,7 @@ package couchbase
 import (
 	"context"
 	"kafka-timebridge/timebridge"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -174,7 +175,7 @@ func TestBackend_ReadBatch_Ordering(t *testing.T) {
 	}
 
 	// Store all messages
-	var documentKeys []string
+	documentKeys := make([]string, 0, len(messages))
 	for _, msg := range messages {
 		stored, err := backend.Write(ctx, msg)
 		require.NoError(t, err)
@@ -187,7 +188,7 @@ func TestBackend_ReadBatch_Ordering(t *testing.T) {
 	// Clean up after test
 	defer func() {
 		for _, key := range documentKeys {
-			backend.Delete(ctx, key)
+			assert.NoError(t, backend.Delete(ctx, key))
 		}
 	}()
 
@@ -205,11 +206,8 @@ func TestBackend_ReadBatch_Ordering(t *testing.T) {
 		// Find our messages in results
 		var ourMessages []timebridge.StoredMessage
 		for _, result := range results {
-			for _, key := range documentKeys {
-				if result.Key == key {
-					ourMessages = append(ourMessages, result)
-					break
-				}
+			if slices.Contains(documentKeys, result.Key) {
+				ourMessages = append(ourMessages, result)
 			}
 		}
 
@@ -258,7 +256,7 @@ func TestBackend_WriteWithoutKey(t *testing.T) {
 		assert.Equal(t, messageWithoutKey.Where, storedMessage.Where)
 
 		// Cleanup
-		defer backend.Delete(ctx, storedMessage.Key)
+		defer func() { _ = backend.Delete(ctx, storedMessage.Key) }()
 	})
 }
 
@@ -299,7 +297,7 @@ func TestBackend_WriteEmptyMessage(t *testing.T) {
 		assert.Equal(t, emptyMessage.Where, storedMessage.Where)
 
 		// Cleanup
-		defer backend.Delete(ctx, storedMessage.Key)
+		defer func() { _ = backend.Delete(ctx, storedMessage.Key) }()
 	})
 }
 
@@ -346,8 +344,8 @@ func TestBackend_ReadBatch_ConcurrentClaiming(t *testing.T) {
 
 	// Seed 3 messages with when in the past
 	runID := "concurrent-test-" + time.Now().Format("20060102150405.999")
-	var seededKeys []string
-	for i := 0; i < 3; i++ {
+	seededKeys := make([]string, 0, 3)
+	for range 3 {
 		stored, err := backendA.Write(ctx, timebridge.Message{
 			Key:   []byte(runID),
 			Value: []byte("test"),
@@ -359,7 +357,7 @@ func TestBackend_ReadBatch_ConcurrentClaiming(t *testing.T) {
 	}
 	defer func() {
 		for _, k := range seededKeys {
-			backendA.Delete(ctx, k)
+			assert.NoError(t, backendA.Delete(ctx, k))
 		}
 	}()
 
@@ -438,7 +436,7 @@ func TestBackend_ReadBatch_FutureMessages(t *testing.T) {
 
 	stored, err := backend.Write(ctx, futureMessage)
 	require.NoError(t, err)
-	defer backend.Delete(ctx, stored.Key)
+	defer func() { _ = backend.Delete(ctx, stored.Key) }()
 
 	time.Sleep(100 * time.Millisecond) // allow index consistency
 
@@ -474,7 +472,7 @@ func TestBackend_ReadBatch_ExpiredLockRecovery(t *testing.T) {
 		Where: "recovery-dest",
 	})
 	require.NoError(t, err)
-	defer backend.Delete(ctx, stored.Key)
+	defer func() { _ = backend.Delete(ctx, stored.Key) }()
 
 	// Simulate a stale claim by overwriting the document with claimed_until in the past.
 	// We're in package couchbase, so backend.cluster is accessible.
