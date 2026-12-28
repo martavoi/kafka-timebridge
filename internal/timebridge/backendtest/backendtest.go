@@ -118,7 +118,8 @@ func Refuses(size int, connect func(context.Context) timebridge.Backend) {
 // Each call of connect is another instance, whose claims last ttlSeconds.
 func Claims(connect func(ctx context.Context, ttlSeconds int) timebridge.Backend) {
 	It("gives each message to one of the instances that ask at once", func(ctx SpecContext) {
-		a, b := connect(ctx, 30), connect(ctx, 30)
+		// Far longer than the spec takes: an expired claim is no double claim.
+		a, b := connect(ctx, 120), connect(ctx, 120)
 		keys := make([]string, 3)
 		for i := range keys {
 			keys[i] = write(ctx, a, due(time.Hour)).Key
