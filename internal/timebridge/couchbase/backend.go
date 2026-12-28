@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/couchbase/gocb/v2"
@@ -24,7 +23,6 @@ type MessageDocument struct {
 	When         int64           `json:"when"` // Unix timestamp in seconds for reliable comparison
 	Where        string          `json:"where"`
 	ClaimedUntil int64           `json:"claimed_until"` // Unix timestamp; 0 = unclaimed
-	ClaimedBy    string          `json:"claimed_by"`    // batch claim UUID, "" when unclaimed
 }
 
 type Backend struct {
@@ -87,7 +85,7 @@ func (s *Backend) Write(_ context.Context, m timebridge.Message) (*timebridge.St
 		Headers: headers,
 		When:    m.When.Unix(), // Store as Unix timestamp for reliable comparison
 		Where:   m.Where,
-		// ClaimedUntil and ClaimedBy are zero values — document is unclaimed by default
+		// ClaimedUntil is zero: the document is unclaimed.
 	}
 
 	key := uuid.New().String()
@@ -108,37 +106,28 @@ func (s *Backend) Write(_ context.Context, m timebridge.Message) (*timebridge.St
 	}, nil
 }
 
+// ReadBatch reads the due messages and claims each with the CAS it was read
+// with: if another instance changed the document since, that one has it.
 func (s *Backend) ReadBatch(_ context.Context, limit int) ([]timebridge.StoredMessage, error) {
 	bucket := s.cluster.Bucket(s.cfg.Bucket)
 	scope := bucket.Scope(s.cfg.Scope)
 	collection := scope.Collection(s.cfg.Collection)
 	keyspace := fmt.Sprintf("`%s`.`%s`.`%s`", bucket.Name(), scope.Name(), collection.Name())
 
-	nowUnix := time.Now().Unix()
-	claimedUntil := nowUnix + int64(s.cfg.ClaimTTLSeconds)
-	claimToken := uuid.New().String()
-	queryTimeout := time.Duration(s.cfg.QueryTimeout) * time.Second
+	now := time.Now().Unix()
+	claimedUntil := now + int64(s.cfg.ClaimTTLSeconds)
 
-	// Single atomic UPDATE...RETURNING: claim and retrieve in one round-trip.
-	// Rows are sorted by When ASC in Go after decoding (ORDER BY is not valid in N1QL UPDATE).
-	// RETURNING only reflects documents actually mutated — concurrent instances
-	// that lose the per-document CAS race are excluded automatically.
 	rows, err := s.cluster.Query(
 		fmt.Sprintf(
-			"UPDATE %s "+
-				"SET claimed_until = $claimedUntil, claimed_by = $claimToken "+
+			"SELECT META().id AS id, META().cas AS cas, `key`, `value`, `headers`, `when`, `where` "+
+				"FROM %s "+
 				"WHERE `when` <= $now AND claimed_until <= $now "+
-				"LIMIT $limit "+
-				"RETURNING META().id AS id, `key`, `value`, `headers`, `when`, `where`",
+				"ORDER BY `when` "+
+				"LIMIT $limit",
 			keyspace),
 		&gocb.QueryOptions{
-			Timeout: queryTimeout,
-			NamedParameters: map[string]any{
-				"now":          nowUnix,
-				"limit":        limit,
-				"claimedUntil": claimedUntil,
-				"claimToken":   claimToken,
-			},
+			Timeout:         time.Duration(s.cfg.QueryTimeout) * time.Second,
+			NamedParameters: map[string]any{"now": now, "limit": limit},
 		})
 	if err != nil {
 		return nil, err
@@ -148,14 +137,22 @@ func (s *Backend) ReadBatch(_ context.Context, limit int) ([]timebridge.StoredMe
 	var docs []timebridge.StoredMessage
 	for rows.Next() {
 		var row struct {
-			ID      string          `json:"id"`
-			Key     []byte          `json:"key"`
-			Value   []byte          `json:"value"`
-			Headers []MessageHeader `json:"headers"`
-			When    int64           `json:"when"`
-			Where   string          `json:"where"`
+			ID  string   `json:"id"`
+			CAS gocb.Cas `json:"cas"`
+			MessageDocument
 		}
 		if err := rows.Row(&row); err != nil {
+			return nil, err
+		}
+
+		_, err := collection.MutateIn(row.ID,
+			[]gocb.MutateInSpec{gocb.ReplaceSpec("claimed_until", claimedUntil, nil)},
+			&gocb.MutateInOptions{Cas: row.CAS, Timeout: time.Duration(s.cfg.UpsertTimeout) * time.Second})
+		// MutateIn reports a CAS mismatch as ErrDocumentExists.
+		if errors.Is(err, gocb.ErrCasMismatch) || errors.Is(err, gocb.ErrDocumentExists) || errors.Is(err, gocb.ErrDocumentNotFound) {
+			continue // claimed, or already delivered, by another instance
+		}
+		if err != nil {
 			return nil, err
 		}
 
@@ -174,10 +171,6 @@ func (s *Backend) ReadBatch(_ context.Context, limit int) ([]timebridge.StoredMe
 			Key: row.ID,
 		})
 	}
-
-	sort.Slice(docs, func(i, j int) bool {
-		return docs[i].When.Before(docs[j].When)
-	})
 
 	return docs, rows.Err()
 }

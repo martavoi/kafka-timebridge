@@ -13,7 +13,7 @@ import (
 )
 
 // batchSize is above the number of messages any spec stores.
-const batchSize = 10
+const batchSize = 100
 
 // Stores specifies how a backend keeps messages. connect returns a backend
 // ready for use and registers its cleanup; precision is what it keeps of a
@@ -120,7 +120,8 @@ func Claims(connect func(ctx context.Context, ttlSeconds int) timebridge.Backend
 	It("gives each message to one of the instances that ask at once", func(ctx SpecContext) {
 		// Far longer than the spec takes: an expired claim is no double claim.
 		a, b := connect(ctx, 120), connect(ctx, 120)
-		keys := make([]string, 3)
+		// Enough for the instances to collide on some.
+		keys := make([]string, 20)
 		for i := range keys {
 			keys[i] = write(ctx, a, due(time.Hour)).Key
 		}
