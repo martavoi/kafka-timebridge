@@ -42,6 +42,7 @@ A pushed `vX.Y.Z` tag releases ([`.goreleaser.yaml`](.goreleaser.yaml), [CONTRIB
 ## Conventions when editing
 
 - The acceptor stores a message's Kafka offset only after the backend has the message (`enable.auto.offset.store` is off): keep that order, or a crash loses messages.
+- The acceptor retries a message without polling, on purpose: after `max.poll.interval.ms` Kafka gives the partitions of an instance that can't reach its backend to one that can.
 - The producer's `message.timeout.ms` stays below the claim TTL, or a second instance sends a message the first is still trying to send.
 - Prefer small, task-focused diffs; follow naming and patterns in surrounding code.
 - A new setting is a field and a row in `settings` in [`internal/timebridge/config.go`](internal/timebridge/config.go), which also defines its flag. Flags override env.

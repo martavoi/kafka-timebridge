@@ -240,6 +240,9 @@ func consumerConfig(cfg timebridge.KafkaConfig) *kafka.ConfigMap {
 	// default, this would commit messages as they are polled, so a crash
 	// before the write would lose them, and StoreMessage would only fail.
 	config["enable.auto.offset.store"] = false
+	// How long an instance may fail to save a message before Kafka gives its
+	// partitions to another. The default is five minutes.
+	config["max.poll.interval.ms"] = 60000
 	return &config
 }
 

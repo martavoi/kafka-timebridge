@@ -128,23 +128,17 @@ var _ = Describe("Acceptor", func() {
 			expectProcessed()
 		})
 
-		It("is saved once the backend is back", func() {
+		It("is saved, before the next one, once the backend is back", func() {
 			backend.writeErrs = []error{down}
-			send(valid...)
+			send(append(valid, kafka.Header{Key: "n", Value: []byte("first")})...)
+			send(append(valid, kafka.Header{Key: "n", Value: []byte("second")})...)
 			inBackground(acceptor.Run)
 
-			Eventually(backend.saved).WithTimeout(30 * time.Second).Should(HaveLen(1))
-			expectProcessed()
+			Eventually(backend.saved).WithTimeout(30 * time.Second).Should(ConsistOf(
+				HaveField("Headers", ContainElement(Header{Key: "n", Value: []byte("first")})),
+				HaveField("Headers", ContainElement(Header{Key: "n", Value: []byte("second")})),
+			))
 		})
-
-		It("stays in Kafka, and the acceptor fails, when the backend stays down", func(ctx SpecContext) {
-			acceptor.retryFor = time.Millisecond
-			backend.writeErrs = []error{down}
-			send(valid...)
-
-			Expect(acceptor.Run(ctx)).To(MatchError(down))
-			expectRedelivery()
-		}, SpecTimeout(30*time.Second))
 
 		It("goes to the error topic, with the reason, when it can't be scheduled", func() {
 			send(trace)
@@ -186,14 +180,13 @@ var _ = Describe("Acceptor", func() {
 			expectProcessed()
 		})
 
-		It("stays in Kafka, and the acceptor fails, when the error topic can't be reached", func(ctx SpecContext) {
-			acceptor.retryFor = time.Millisecond
+		It("stays in Kafka while the error topic is down", func(ctx SpecContext) {
 			acceptor.errorTopic = NewErrorTopic(newProducer("localhost:1"), errorTopic)
 			send(trace)
 
-			Expect(acceptor.Run(ctx)).To(MatchError(ContainSubstring("error topic")))
+			Expect(acceptor.accept(ctx, receive(consumer))).To(MatchError(ContainSubstring("error topic")))
 			expectRedelivery()
-		}, SpecTimeout(30*time.Second))
+		})
 
 		It("stays in Kafka when the acceptor is stopped before it is saved", func(ctx SpecContext) {
 			running, stop := context.WithCancel(ctx)
