@@ -1,0 +1,22 @@
+{
+  "enabledPlugins": {
+    "go@go-skills": true,
+    "cobra-viper@go-skills": true,
+    "go-release@go-skills": true,
+    "gopls-lsp@claude-plugins-official": true,
+    "mongodb@mongodb-plugins": true
+  },
+  "extraKnownMarketplaces": {
+    "go-skills": {
+      "source": { "source": "github", "repo": "spf13/go-skills" }
+    },
+    "mongodb-plugins": {
+      "source": { "source": "github", "repo": "mongodb/agent-skills" }
+    }
+  },
+  "env": {
+    "MDB_MCP_CONNECTION_STRING": "mongodb://127.0.0.1:27017/timebridge",
+    "MDB_MCP_TELEMETRY": "disabled",
+    "MDB_MCP_READ_ONLY": "true"
+  }
+}

@@ -45,3 +45,6 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.temp
+
+# Personal Claude Code settings; the shared ones are in .claude/settings.json
+.claude/settings.local.json
