@@ -20,15 +20,6 @@ var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, fu
 		address string
 	)
 
-	BeforeAll(func(ctx SpecContext) {
-		var err error
-		server, err = tccouchbase.Run(ctx, "couchbase/server:7.6.5", tccouchbase.WithBuckets(tccouchbase.NewBucket("timebridge")))
-		DeferCleanup(func() error { return testcontainers.TerminateContainer(server) })
-		Expect(err).NotTo(HaveOccurred())
-		address, err = server.ConnectionString(ctx)
-		Expect(err).NotTo(HaveOccurred())
-	})
-
 	connect := func(_ context.Context, ttlSeconds int) timebridge.Backend {
 		GinkgoHelper()
 		backend, err := couchbase.NewBackend(timebridge.CouchbaseConfig{
@@ -39,7 +30,7 @@ var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, fu
 			Password:         timebridge.SecretString(server.Password()),
 			ConnectionString: address,
 			UpsertTimeout:    2,
-			QueryTimeout:     30, // the first on a new server takes a while
+			QueryTimeout:     10,
 			RemoveTimeout:    2,
 			IndexTimeout:     30,
 			AutoCreateIndex:  true,
@@ -50,6 +41,19 @@ var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, fu
 		DeferCleanup(backend.Close)
 		return backend
 	}
+
+	BeforeAll(func(ctx SpecContext) {
+		var err error
+		server, err = tccouchbase.Run(ctx, "couchbase/server:7.6.5", tccouchbase.WithBuckets(tccouchbase.NewBucket("timebridge")))
+		DeferCleanup(func() error { return testcontainers.TerminateContainer(server) })
+		Expect(err).NotTo(HaveOccurred())
+		address, err = server.ConnectionString(ctx)
+		Expect(err).NotTo(HaveOccurred())
+
+		// A new server takes a while to answer its first queries.
+		Eventually(connect(ctx, 30).ReadBatch).WithContext(ctx).WithArguments(1).
+			WithTimeout(3 * time.Minute).Should(BeEmpty())
+	})
 
 	// It keeps whole seconds.
 	backendtest.Stores(time.Second, func(ctx context.Context) timebridge.Backend { return connect(ctx, 30) })

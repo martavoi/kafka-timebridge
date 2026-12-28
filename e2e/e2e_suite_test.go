@@ -80,7 +80,8 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 			network.WithNetwork(nil, stack),
 			testcontainers.WithEnv(env),
 			testcontainers.WithLogConsumers(daemonLog("timebridge-"+strconv.Itoa(i+1)+" ")),
-			testcontainers.WithWaitStrategy(wait.ForLog("Successfully subscribed")),
+			// It has read from the backend: a new Couchbase takes a while to answer.
+			testcontainers.WithWaitStrategyAndDeadline(3*time.Minute, wait.ForLog("No messages to schedule")),
 		)
 		terminateAfterSuite(timebridge)
 		Expect(err).NotTo(HaveOccurred())
@@ -134,7 +135,7 @@ func startBackend(ctx context.Context, stack *testcontainers.DockerNetwork, back
 			"COUCHBASE_BUCKET":            "timebridge",
 			"COUCHBASE_SCOPE":             "_default",
 			"COUCHBASE_COLLECTION":        "_default",
-			"COUCHBASE_QUERY_TIMEOUT":     "30", // the first on a new server takes a while
+			"COUCHBASE_QUERY_TIMEOUT":     "10",
 		}
 	default:
 		return map[string]string{"BACKEND": backend}
