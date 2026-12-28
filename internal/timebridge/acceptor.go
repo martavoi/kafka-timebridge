@@ -96,27 +96,27 @@ func errorTopicHeaders(original []kafka.Header, err error) []kafka.Header {
 	})
 }
 
-// sendToErrorTopic sends the failed message to the error topic with additional error metadata
-func (a *Acceptor) sendToErrorTopic(m *kafka.Message, err error) {
-	errorMsg := &kafka.Message{
+// sendToErrorTopic sends the message to the error topic with the reason, and
+// waits until Kafka has it. The client retries on its own; an error is final.
+func (a *Acceptor) sendToErrorTopic(ctx context.Context, m *kafka.Message, reason error) error {
+	delivery := make(chan kafka.Event, 1)
+	if err := a.producer.Produce(&kafka.Message{
 		TopicPartition: kafka.TopicPartition{Topic: &a.errorTopic, Partition: kafka.PartitionAny},
 		Key:            m.Key,
 		Value:          m.Value,
-		Headers:        errorTopicHeaders(m.Headers, err),
+		Headers:        errorTopicHeaders(m.Headers, reason),
+	}, delivery); err != nil {
+		return err
 	}
 
-	// Send to error topic (fire and forget for simplicity)
-	if err := a.producer.Produce(errorMsg, nil); err != nil {
-		a.logger.Error("Failed to send message to error topic",
-			"error", err,
-			"error_topic", a.errorTopic,
-			"message_offset", m.TopicPartition.Offset,
-		)
-	} else {
-		a.logger.Info("Message sent to error topic",
-			"error_topic", a.errorTopic,
-			"message_offset", m.TopicPartition.Offset,
-		)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case e := <-delivery:
+		if report, ok := e.(*kafka.Message); ok {
+			return report.TopicPartition.Error
+		}
+		return fmt.Errorf("unexpected delivery report: %v", e)
 	}
 }
 
@@ -150,7 +150,7 @@ func (a *Acceptor) accept(ctx context.Context, m *kafka.Message) {
 			"error", err,
 			"message_offset", m.TopicPartition.Offset,
 		)
-		a.reject(m, err)
+		a.reject(ctx, m, err)
 		return
 	}
 
@@ -173,7 +173,7 @@ func (a *Acceptor) accept(ctx context.Context, m *kafka.Message) {
 			"error", err,
 			"message_offset", m.TopicPartition.Offset,
 		)
-		a.reject(m, err)
+		a.reject(ctx, m, err)
 		return
 	}
 
@@ -200,9 +200,19 @@ func (a *Acceptor) write(ctx context.Context, logger *slog.Logger, message Messa
 
 // reject sends a message that can't be scheduled to the error topic, if
 // configured, and moves past it.
-func (a *Acceptor) reject(m *kafka.Message, err error) {
+func (a *Acceptor) reject(ctx context.Context, m *kafka.Message, reason error) {
 	if a.producer != nil && a.errorTopic != "" {
-		a.sendToErrorTopic(m, err)
+		logger := a.logger.With("error_topic", a.errorTopic, "message_offset", m.TopicPartition.Offset)
+		err := a.sendToErrorTopic(ctx, m, reason)
+		switch {
+		case err == nil:
+			logger.Info("Message sent to error topic")
+		case ctx.Err() != nil:
+			logger.Warn("Stopped before the error topic had the message, it will be redelivered")
+			return
+		default:
+			logger.Error("Failed to send message to error topic", "error", err)
+		}
 	}
 	a.storeOffset(m)
 }

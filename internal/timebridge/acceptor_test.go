@@ -129,4 +129,28 @@ var _ = Describe("Acceptor", func() {
 			Expect(backend.saved()).To(BeEmpty())
 		})
 	})
+
+	It("leaves a message to be redelivered when it stops before the error topic has it", func() {
+		broker := startKafka("in")
+		topic := "in"
+		Expect(broker.producer.Produce(&kafka.Message{TopicPartition: kafka.TopicPartition{Topic: &topic}}, nil)).To(Succeed())
+		unreachable, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": "localhost:1"})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(unreachable.Close)
+		go func() { // its connection errors, which Len would count
+			for e := range unreachable.Events() {
+				GinkgoWriter.Println(e)
+			}
+		}()
+		consumer := broker.subscribe("in")
+		acceptor, err := NewAcceptorWithErrorTopic(slog.New(slog.DiscardHandler), consumer, &fakeBackend{}, unreachable, "errors", 100)
+		Expect(err).NotTo(HaveOccurred())
+
+		stop := inBackground(acceptor.Run)
+		Eventually(unreachable.Len).WithTimeout(30 * time.Second).Should(Equal(1))
+		Expect(stop()).To(Succeed())
+
+		_, err = consumer.Commit()
+		Expect(err).To(MatchError(kafka.NewError(kafka.ErrNoOffset, "Local: No offset stored", false)))
+	})
 })

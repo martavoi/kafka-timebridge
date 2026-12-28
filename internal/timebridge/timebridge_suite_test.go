@@ -66,12 +66,14 @@ func receive(consumer *kafka.Consumer) *kafka.Message {
 }
 
 // inBackground runs the acceptor or the scheduler until the spec ends, before
-// the clients it uses are closed.
-func inBackground(run func(context.Context) error) {
-	ctx, stop := context.WithCancel(context.Background())
+// the clients it uses are closed, or until the spec stops it.
+func inBackground(run func(context.Context) error) (stop func() error) {
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx) }()
-	DeferCleanup(func() error { stop(); return <-done })
+	stop = sync.OnceValue(func() error { cancel(); return <-done })
+	DeferCleanup(stop)
+	return stop
 }
 
 // fakeBackend keeps messages in a map: the real ones import this package.

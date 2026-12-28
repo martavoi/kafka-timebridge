@@ -406,8 +406,8 @@ kafka-timebridge version v1.0.0
 # Get help and see all available flags
 $ kafka-timebridge help
 kafka-timebridge is a service that accepts Kafka messages with future delivery times
-and schedules them for re-delivery at the specified time. It supports multiple storage
-backends including in-memory and Couchbase for persistence.
+and schedules them for re-delivery at the specified time. It stores them in memory,
+Couchbase or MongoDB.
 
 Usage:
   kafka-timebridge [flags]

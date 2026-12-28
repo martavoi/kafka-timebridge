@@ -26,8 +26,8 @@ func newRootCmd() *cobra.Command {
 		Use:   "kafka-timebridge",
 		Short: "A time-delayed message bridge for Apache Kafka",
 		Long: `kafka-timebridge is a service that accepts Kafka messages with future delivery times
-and schedules them for re-delivery at the specified time. It supports multiple storage
-backends including in-memory and Couchbase for persistence.`,
+and schedules them for re-delivery at the specified time. It stores them in memory,
+Couchbase or MongoDB.`,
 		RunE: run,
 		// main logs the error; a failed daemon needs no usage text.
 		SilenceErrors: true,
@@ -44,45 +44,7 @@ backends including in-memory and Couchbase for persistence.`,
 
 	rootCmd.AddCommand(versionCmd)
 
-	// Add configuration flags to root command
-	rootCmd.PersistentFlags().String("backend", "memory", "Backend type (memory, couchbase, mongodb)")
-	rootCmd.PersistentFlags().String("kafka-brokers", "localhost:9092", "Kafka broker addresses")
-	rootCmd.PersistentFlags().String("kafka-topic", "timebridge", "Kafka topic name")
-	rootCmd.PersistentFlags().String("kafka-error-topic", "", "Kafka error topic name (optional)")
-	rootCmd.PersistentFlags().String("kafka-group-id", "timebridge", "Kafka consumer group ID")
-	rootCmd.PersistentFlags().String("kafka-username", "", "Kafka username")
-	rootCmd.PersistentFlags().String("kafka-password", "", "Kafka password")
-	rootCmd.PersistentFlags().String("kafka-security-protocol", "PLAINTEXT", "Kafka security protocol (PLAINTEXT, SASL_PLAINTEXT, SASL_SSL, SSL)")
-	rootCmd.PersistentFlags().String("kafka-sasl-mechanism", "", "Kafka SASL mechanism (PLAIN, SCRAM-SHA-256, SCRAM-SHA-512)")
-	rootCmd.PersistentFlags().String("log-level", "info", "Log level (debug, info, warn, error, fatal)")
-	rootCmd.PersistentFlags().String("log-format", "text", "Log format (text, json)")
-	rootCmd.PersistentFlags().Int("kafka-poll-timeout-ms", 2000, "Kafka consumer poll timeout in milliseconds")
-	rootCmd.PersistentFlags().String("couchbase-bucket", "timebridge", "Couchbase bucket name")
-	rootCmd.PersistentFlags().String("couchbase-scope", "timebridge", "Couchbase scope name")
-	rootCmd.PersistentFlags().String("couchbase-collection", "messages", "Couchbase collection name")
-	rootCmd.PersistentFlags().String("couchbase-username", "timebridge", "Couchbase username")
-	rootCmd.PersistentFlags().String("couchbase-password", "", "Couchbase password")
-	rootCmd.PersistentFlags().String("couchbase-connection-string", "couchbase://localhost", "Couchbase connection string")
-	rootCmd.PersistentFlags().Int("couchbase-upsert-timeout", 2, "Couchbase upsert operation timeout in seconds")
-	rootCmd.PersistentFlags().Int("couchbase-query-timeout", 3, "Couchbase query operation timeout in seconds")
-	rootCmd.PersistentFlags().Int("couchbase-remove-timeout", 2, "Couchbase remove operation timeout in seconds")
-	rootCmd.PersistentFlags().Int("couchbase-index-timeout", 5, "Couchbase index creation timeout in seconds")
-	rootCmd.PersistentFlags().Bool("couchbase-auto-create-index", true, "Automatically create Couchbase index on 'when' field")
-	rootCmd.PersistentFlags().Int("couchbase-claim-ttl-seconds", 30, "Claim TTL in seconds for distributed batch claiming (Couchbase); must exceed max batch processing time")
-	rootCmd.PersistentFlags().String("mongodb-database", "timebridge", "MongoDB database name")
-	rootCmd.PersistentFlags().String("mongodb-collection", "messages", "MongoDB collection name")
-	rootCmd.PersistentFlags().String("mongodb-username", "", "MongoDB username")
-	rootCmd.PersistentFlags().String("mongodb-password", "", "MongoDB password")
-	rootCmd.PersistentFlags().String("mongodb-connection-string", "mongodb://localhost:27017", "MongoDB connection string")
-	rootCmd.PersistentFlags().Int("mongodb-connect-timeout", 2, "MongoDB connection timeout in seconds")
-	rootCmd.PersistentFlags().Int("mongodb-write-timeout", 2, "MongoDB write operation timeout in seconds")
-	rootCmd.PersistentFlags().Int("mongodb-read-timeout", 2, "MongoDB read operation timeout in seconds")
-	rootCmd.PersistentFlags().Int("mongodb-delete-timeout", 2, "MongoDB delete operation timeout in seconds")
-	rootCmd.PersistentFlags().Int("mongodb-index-timeout", 5, "MongoDB index creation timeout in seconds")
-	rootCmd.PersistentFlags().Bool("mongodb-auto-create-index", true, "Automatically create MongoDB index on 'when' field")
-	rootCmd.PersistentFlags().Int("mongodb-claim-ttl-seconds", 30, "Claim TTL in seconds for distributed batch claiming (MongoDB); must exceed max batch processing time")
-	rootCmd.PersistentFlags().Int("scheduler-max-batch-size", 100, "Maximum number of messages to process in one batch")
-	rootCmd.PersistentFlags().Int("scheduler-poll-interval-seconds", 5, "Polling interval in seconds for checking scheduled messages")
+	timebridge.AddFlags(rootCmd.PersistentFlags())
 
 	return rootCmd
 }
@@ -97,7 +59,7 @@ func main() {
 // run starts the daemon and blocks until a signal stops it or a part of it fails.
 func run(cmd *cobra.Command, _ []string) error {
 	cfg := timebridge.Config{}
-	if err := cfg.Load(cmd); err != nil {
+	if err := cfg.Load(cmd.Flags()); err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 
@@ -203,7 +165,6 @@ func logConfig(logger *slog.Logger, cfg timebridge.Config) {
 			"mongodb_collection", cfg.MongoDB.Collection,
 			"mongodb_username", cfg.MongoDB.Username,
 			"mongodb_password", cfg.MongoDB.Password,
-			"mongodb_connection_string", cfg.MongoDB.ConnectionString,
 			"mongodb_connect_timeout", cfg.MongoDB.ConnectTimeout,
 			"mongodb_write_timeout", cfg.MongoDB.WriteTimeout,
 			"mongodb_read_timeout", cfg.MongoDB.ReadTimeout,
@@ -240,9 +201,7 @@ func newBackend(ctx context.Context, logger *slog.Logger, cfg timebridge.Config)
 		}
 
 		logger.Debug("Connecting to MongoDB...")
-		connectCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.MongoDB.ConnectTimeout)*time.Second)
-		defer cancel()
-		if err := backend.Connect(connectCtx); err != nil {
+		if err := backend.Connect(ctx); err != nil {
 			return nil, fmt.Errorf("connect to MongoDB: %w", err)
 		}
 		return backend, nil
@@ -259,11 +218,11 @@ func clientConfig(cfg timebridge.KafkaConfig) kafka.ConfigMap {
 		"reconnect.backoff.ms":     "1000",
 		"reconnect.backoff.max.ms": "30000",
 		"go.logs.channel.enable":   true,
+		"security.protocol":        cfg.SecurityProtocol,
 	}
 
 	// Add authentication if credentials are provided
 	if cfg.Username != "" && cfg.Password.String() != "" {
-		config["security.protocol"] = cfg.SecurityProtocol
 		config["sasl.mechanism"] = cfg.SaslMechanism
 		config["sasl.username"] = cfg.Username
 		config["sasl.password"] = cfg.Password.String()

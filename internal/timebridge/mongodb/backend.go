@@ -61,7 +61,9 @@ func (b *Backend) Connect(ctx context.Context) error {
 	}
 
 	// Ping to verify connection
-	err = client.Ping(ctx, nil)
+	pingCtx, pingCancel := context.WithTimeout(ctx, time.Duration(b.cfg.ConnectTimeout)*time.Second)
+	defer pingCancel()
+	err = client.Ping(pingCtx, nil)
 	if err != nil {
 		return errors.Join(err, client.Disconnect(ctx))
 	}

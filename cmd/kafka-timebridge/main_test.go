@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -25,6 +26,10 @@ var _ = Describe("The Kafka client's configuration", func() {
 		Expect(*producerConfig(timebridge.KafkaConfig{})).NotTo(HaveKey("group.id"))
 	})
 
+	It("has the security protocol without credentials too", func() {
+		Expect(clientConfig(timebridge.KafkaConfig{SecurityProtocol: "SSL"})).To(HaveKeyWithValue("security.protocol", "SSL"))
+	})
+
 	It("has credentials only when they are set", func() {
 		Expect(clientConfig(timebridge.KafkaConfig{})).NotTo(HaveKey("sasl.username"))
 
@@ -33,6 +38,21 @@ var _ = Describe("The Kafka client's configuration", func() {
 		})
 		Expect(config).To(HaveKeyWithValue("security.protocol", "SASL_SSL"))
 		Expect(config).To(HaveKeyWithValue("sasl.password", "p"))
+	})
+})
+
+var _ = Describe("logConfig", func() {
+	It("keeps passwords out of the log", func() {
+		var log bytes.Buffer
+
+		logConfig(slog.New(slog.NewTextHandler(&log, nil)), timebridge.Config{
+			Backend: timebridge.BackendMongoDB,
+			Kafka:   timebridge.KafkaConfig{Password: "hunter2"},
+			MongoDB: timebridge.MongoDBConfig{Password: "hunter2", ConnectionString: "mongodb://user:hunter2@a:1,b:2"},
+		})
+
+		Expect(log.String()).To(ContainSubstring("mongodb_database"))
+		Expect(log.String()).NotTo(ContainSubstring("hunter2"))
 	})
 })
 
@@ -70,7 +90,7 @@ var _ = Describe("The consumer's offsets", func() {
 		DeferCleanup(cluster.Close)
 		topic := "in"
 		Expect(cluster.CreateTopic(topic, 1, 1)).To(Succeed())
-		cfg := timebridge.KafkaConfig{Brokers: cluster.BootstrapServers(), Topic: topic, GroupID: "g", PollTimeoutMs: 100}
+		cfg := timebridge.KafkaConfig{Brokers: cluster.BootstrapServers(), SecurityProtocol: "PLAINTEXT", Topic: topic, GroupID: "g", PollTimeoutMs: 100}
 
 		producer, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": cfg.Brokers})
 		Expect(err).NotTo(HaveOccurred())
