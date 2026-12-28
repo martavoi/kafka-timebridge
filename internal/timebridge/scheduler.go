@@ -9,10 +9,6 @@ import (
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 )
 
-// stopWithin is how long a batch may take to finish once the scheduler is told
-// to stop. A message delivered but not deleted would be delivered again.
-const stopWithin = 4 * time.Second
-
 type Scheduler struct {
 	logger     *slog.Logger
 	backend    Backend
@@ -27,9 +23,6 @@ func NewScheduler(logger *slog.Logger, backend Backend, producer *kafka.Producer
 }
 
 func (s *Scheduler) Run(ctx context.Context) error {
-	finishCtx, cancel := outlive(ctx, stopWithin)
-	defer cancel()
-
 	for ctx.Err() == nil {
 		batch, err := s.readBatch(ctx)
 		if err != nil {
@@ -48,23 +41,13 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		}
 
 		deliveryChan := make(chan kafka.Event, len(batch))
-		produced := s.produceBatch(finishCtx, batch, deliveryChan)
-		s.awaitDeliveries(finishCtx, deliveryChan, produced)
+		// Told to stop, it still finishes the batch: a message delivered but not
+		// deleted is delivered again. The daemon waits a few seconds for that.
+		batchCtx := context.WithoutCancel(ctx)
+		produced := s.produceBatch(batchCtx, batch, deliveryChan)
+		s.awaitDeliveries(batchCtx, deliveryChan, produced)
 	}
 	return nil
-}
-
-// outlive returns a context that ends the given while after ctx does.
-func outlive(ctx context.Context, by time.Duration) (context.Context, context.CancelFunc) {
-	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	stop := context.AfterFunc(ctx, func() {
-		select {
-		case <-time.After(by):
-			cancel()
-		case <-longer.Done():
-		}
-	})
-	return longer, func() { stop(); cancel() }
 }
 
 func schedulerBackOff() *backoff.ExponentialBackOff {
@@ -119,16 +102,10 @@ func (s *Scheduler) produce(message StoredMessage, deliveryChan chan kafka.Event
 }
 
 // awaitDeliveries reads a delivery report per produced message, and settles
-// each.
+// each. Every message gets one: Kafka's client gives up on it in the end.
 func (s *Scheduler) awaitDeliveries(ctx context.Context, deliveryChan <-chan kafka.Event, produced int) {
-	for i := range produced {
-		select {
-		case e := <-deliveryChan:
-			s.settle(ctx, e)
-		case <-ctx.Done():
-			s.logger.Warn("Stopped while waiting for delivery reports", "processed", i, "total", produced)
-			return
-		}
+	for range produced {
+		s.settle(ctx, <-deliveryChan)
 	}
 	s.logger.Debug("Batch finished", "total", produced)
 }
