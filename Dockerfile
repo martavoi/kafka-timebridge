@@ -3,7 +3,7 @@
 # docker compose on a developer's machine.
 
 # Build stage
-FROM golang:1.26.12-alpine3.25 AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 
 # Install build dependencies (confluent-kafka-go links its bundled librdkafka)
 RUN apk add --no-progress --no-cache gcc musl-dev
