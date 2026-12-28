@@ -18,7 +18,7 @@ var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, fu
 	var address string
 
 	BeforeAll(func(ctx SpecContext) {
-		server, err := tcmongodb.Run(ctx, "mongo:7.0.20-jammy")
+		server, err := tcmongodb.Run(ctx, "mongo:7.0.50-jammy")
 		DeferCleanup(func() error { return testcontainers.TerminateContainer(server) })
 		Expect(err).NotTo(HaveOccurred())
 		address, err = server.ConnectionString(ctx)

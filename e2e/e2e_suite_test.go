@@ -110,7 +110,7 @@ func startKafka(ctx context.Context, stack *testcontainers.DockerNetwork) {
 func startBackend(ctx context.Context, stack *testcontainers.DockerNetwork, backend string) map[string]string {
 	switch backend {
 	case "mongodb":
-		ctr, err := tcmongodb.Run(ctx, "mongo:7.0.20-jammy", network.WithNetwork([]string{"mongodb"}, stack))
+		ctr, err := tcmongodb.Run(ctx, "mongo:7.0.50-jammy", network.WithNetwork([]string{"mongodb"}, stack))
 		terminateAfterSuite(ctr)
 		Expect(err).NotTo(HaveOccurred())
 		return map[string]string{"BACKEND": backend, "MONGODB_CONNECTION_STRING": "mongodb://mongodb:27017"}
