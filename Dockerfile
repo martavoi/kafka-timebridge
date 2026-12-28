@@ -28,7 +28,10 @@ LABEL org.opencontainers.image.source="https://github.com/martavoi/kafka-timebri
 LABEL org.opencontainers.image.description="Kafka Timebridge — daemon for delayed Kafka delivery: consumes a scheduling topic, persists messages, and produces to destination topics at the configured time (memory, Couchbase, or MongoDB)"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 
-RUN apk --no-cache add \
+# Upgrade first: fixes to the base's packages reach Alpine's repository before
+# a new base image does, and CI fails on a fixed vulnerability.
+RUN apk --no-cache upgrade && \
+    apk --no-cache add \
     ca-certificates \
     tzdata
 

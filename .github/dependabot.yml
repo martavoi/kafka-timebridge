@@ -45,6 +45,10 @@ updates:
     groups:
       images:
         patterns: ["*"]
+    # A new Go minor is bumped by hand, with GO_VERSION in the workflows.
+    ignore:
+      - dependency-name: golang
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "[docker] "
 

@@ -62,5 +62,6 @@ A patch to an older line: branch `release/vX.Y` from its last tag, `git cherry-p
 
 Dependabot can't move these, so bump them by hand:
 
-- in `ci.yml` and `release.yml`: the Go minor version, and the `version:` of golangci-lint, GoReleaser, Zig, Trivy and zizmor;
+- the Go minor version, in `ci.yml`, `release.yml` and the `Dockerfile` together;
+- in `ci.yml` and `release.yml`: the `version:` of golangci-lint, GoReleaser, Zig, Trivy and zizmor;
 - in the `Makefile`: govulncheck and osv-scanner.
