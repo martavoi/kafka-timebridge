@@ -22,6 +22,9 @@ env:
   # The newest patch of the minor, not go.mod's minimum: a Go patch is mostly
   # security fixes, and govulncheck fails on an old one.
   GO_VERSION: "1.26.x"
+  # Testcontainers' cleanup container: suites share it, and one could start
+  # while it was shutting down after another. The runner is thrown away anyway.
+  TESTCONTAINERS_RYUK_DISABLED: "true"
 
 jobs:
   # golangci-lint (.golangci.yml, gosec among its linters) and go.mod tidy.
