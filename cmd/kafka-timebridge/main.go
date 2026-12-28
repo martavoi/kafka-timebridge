@@ -263,11 +263,18 @@ func logKafkaEvents(logger *slog.Logger, events <-chan kafka.LogEvent) {
 	}
 }
 
-// logProducerEvents logs the producer's connection errors. Unread, they would
-// fill its channel. Delivery reports have channels of their own.
+// logProducerEvents logs the producer's connection errors, and the messages the
+// error topic didn't take. Other delivery reports have channels of their own.
 func logProducerEvents(logger *slog.Logger, events <-chan kafka.Event) {
 	for e := range events {
-		logger.Warn("Kafka producer", "event", e)
+		report, ok := e.(*kafka.Message)
+		if !ok {
+			logger.Warn("Kafka producer", "event", e)
+			continue
+		}
+		if err := report.TopicPartition.Error; err != nil {
+			logger.Error("Failed to send message to error topic", "error", err, "message", report.Opaque)
+		}
 	}
 }
 

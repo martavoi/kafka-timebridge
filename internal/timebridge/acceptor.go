@@ -125,13 +125,14 @@ func (a *Acceptor) acceptWithRetry(ctx context.Context, m *kafka.Message) {
 	}
 }
 
-// accept saves a message in the backend, or moves it to the error topic (if
-// configured) when it can't be scheduled. Only then is its offset stored. An
-// error means neither worked, and the message has to be accepted again.
+// accept saves a message in the backend, and only then stores its offset. An
+// error means that it isn't saved, and has to be accepted again. A message that
+// can't be scheduled is rejected instead.
 func (a *Acceptor) accept(ctx context.Context, m *kafka.Message) error {
 	when, where, headers, err := a.timebridgeHeaders(m.Headers)
 	if err != nil {
-		return a.reject(ctx, m, err)
+		a.reject(m, err)
+		return nil
 	}
 
 	stored, err := a.backendWriter.Write(ctx, Message{
@@ -142,7 +143,8 @@ func (a *Acceptor) accept(ctx context.Context, m *kafka.Message) error {
 		Where:   where,
 	})
 	if errors.Is(err, ErrRefused) {
-		return a.reject(ctx, m, err)
+		a.reject(m, err)
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("write message to backend: %w", err)
@@ -153,23 +155,19 @@ func (a *Acceptor) accept(ctx context.Context, m *kafka.Message) error {
 	return nil
 }
 
-// reject moves past a message that can't be scheduled, once the error topic
-// has it, if there is one.
-func (a *Acceptor) reject(ctx context.Context, m *kafka.Message, reason error) error {
+// reject moves past a message that can't be scheduled, and hands it to the
+// error topic if there is one. That is optional, so no message waits for it: a
+// failure is only logged.
+func (a *Acceptor) reject(m *kafka.Message, reason error) {
 	a.logger.Warn("Message can't be scheduled", "error", reason, "message", m.TopicPartition, "to_error_topic", a.errorTopic != nil)
 
 	if a.errorTopic != nil {
-		err := a.errorTopic.send(ctx, m.Key, m.Value, m.Headers, reason)
-		if hasCode(err, kafka.ErrMsgSizeTooLarge) {
-			// It never will fit, and would block its partition.
-			a.logger.Error("Message is too large for the error topic, skipping", "error", err, "message", m.TopicPartition)
-		} else if err != nil {
-			return fmt.Errorf("send message to error topic: %w", err)
+		if err := a.errorTopic.enqueue(m, reason); err != nil {
+			a.logger.Error("Failed to send message to error topic", "error", err, "message", m.TopicPartition)
 		}
 	}
 
 	a.storeOffset(m)
-	return nil
 }
 
 // storeOffset marks the message as processed: its offset goes with the next

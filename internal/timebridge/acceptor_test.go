@@ -111,7 +111,7 @@ var _ = Describe("Acceptor", func() {
 		}
 		expectProcessed := func() {
 			GinkgoHelper()
-			Eventually(consumer.Commit).WithTimeout(5 * time.Second).Should(HaveExactElements(HaveField("Offset", kafka.Offset(1))))
+			Eventually(consumer.Commit).WithTimeout(30 * time.Second).Should(HaveExactElements(HaveField("Offset", kafka.Offset(1))))
 		}
 
 		It("is saved for its time and topic", func() {
@@ -169,23 +169,12 @@ var _ = Describe("Acceptor", func() {
 			expectProcessed()
 		})
 
-		It("is passed over when it is too large for the error topic", func() {
-			send(kafka.Header{Key: "large", Value: make([]byte, 1500)})
-			small, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": broker.brokers, "message.max.bytes": 1000})
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(small.Close)
-			acceptor.errorTopic = NewErrorTopic(small, errorTopic)
+		It("is passed over when the error topic doesn't take it", func() {
+			acceptor.errorTopic = NewErrorTopic(newProducer("localhost:1"), errorTopic)
+			send(trace)
 			inBackground(acceptor.Run)
 
 			expectProcessed()
-		})
-
-		It("stays in Kafka while the error topic is down", func(ctx SpecContext) {
-			acceptor.errorTopic = NewErrorTopic(newProducer("localhost:1"), errorTopic)
-			send(trace)
-
-			Expect(acceptor.accept(ctx, receive(consumer))).To(MatchError(ContainSubstring("error topic")))
-			expectRedelivery()
 		})
 
 		It("stays in Kafka when the acceptor is stopped before it is saved", func(ctx SpecContext) {

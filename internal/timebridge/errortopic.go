@@ -26,16 +26,20 @@ func NewErrorTopic(producer *kafka.Producer, topic string) *ErrorTopic {
 	return &ErrorTopic{producer: producer, topic: topic}
 }
 
+// enqueue leaves the message to the producer, which sends it in the background.
+// The delivery report comes on the producer's events, with the partition and
+// offset of the original as its Opaque.
+func (t *ErrorTopic) enqueue(m *kafka.Message, reason error) error {
+	message := t.message(m.Key, m.Value, m.Headers, reason)
+	message.Opaque = m.TopicPartition
+	return t.producer.Produce(message, nil)
+}
+
 // send waits until Kafka has the message. The client retries on its own; an
 // error is final.
 func (t *ErrorTopic) send(ctx context.Context, key, value []byte, headers []kafka.Header, reason error) error {
 	delivery := make(chan kafka.Event, 1)
-	if err := t.producer.Produce(&kafka.Message{
-		TopicPartition: kafka.TopicPartition{Topic: &t.topic, Partition: kafka.PartitionAny},
-		Key:            key,
-		Value:          value,
-		Headers:        errorTopicHeaders(headers, reason),
-	}, delivery); err != nil {
+	if err := t.producer.Produce(t.message(key, value, headers, reason), delivery); err != nil {
 		return err
 	}
 
@@ -47,6 +51,15 @@ func (t *ErrorTopic) send(ctx context.Context, key, value []byte, headers []kafk
 			return report.TopicPartition.Error
 		}
 		return fmt.Errorf("unexpected delivery report: %v", e)
+	}
+}
+
+func (t *ErrorTopic) message(key, value []byte, headers []kafka.Header, reason error) *kafka.Message {
+	return &kafka.Message{
+		TopicPartition: kafka.TopicPartition{Topic: &t.topic, Partition: kafka.PartitionAny},
+		Key:            key,
+		Value:          value,
+		Headers:        errorTopicHeaders(headers, reason),
 	}
 }
 

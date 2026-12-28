@@ -56,6 +56,25 @@ var _ = Describe("logConfig", func() {
 	})
 })
 
+var _ = Describe("logProducerEvents", func() {
+	It("says which messages the error topic didn't take, and only those", func() {
+		var log bytes.Buffer
+		topic := "timebridge"
+		original := func(offset kafka.Offset) kafka.TopicPartition {
+			return kafka.TopicPartition{Topic: &topic, Partition: 0, Offset: offset}
+		}
+		events := make(chan kafka.Event, 2)
+		events <- &kafka.Message{Opaque: original(1)}
+		events <- &kafka.Message{Opaque: original(2), TopicPartition: kafka.TopicPartition{Error: errors.New("no such topic")}}
+		close(events)
+
+		logProducerEvents(slog.New(slog.NewTextHandler(&log, nil)), events)
+
+		Expect(log.String()).To(And(ContainSubstring("no such topic"), ContainSubstring("message=timebridge[0]@2")))
+		Expect(log.String()).NotTo(ContainSubstring("timebridge[0]@1"))
+	})
+})
+
 var _ = Describe("supervise", func() {
 	It("stops the other part when one fails, and says why", func(ctx SpecContext) {
 		boom := errors.New("boom")
