@@ -4,7 +4,7 @@ This file summarizes how the **kafka-timebridge** repo is structured and how cha
 
 ## What this project is
 
-A Go daemon that consumes messages from a Kafka “timebridge” topic (with `X-Timebridge-When` / `X-Timebridge-Where` headers), stores them until the delivery time, and produces them to the destination topic. Optional error topic on backend failures. Backends: **memory** (default), **Couchbase**, **MongoDB**.
+A Go daemon that consumes messages from a Kafka “timebridge” topic (with `X-Timebridge-When` / `X-Timebridge-Where` headers), stores them until the delivery time, and produces them to the destination topic. Optional error topic for messages with missing or invalid headers, and for backend write failures. Backends: **memory** (default), **Couchbase**, **MongoDB**.
 
 ## Repository layout
 
@@ -23,7 +23,7 @@ A Go daemon that consumes messages from a Kafka “timebridge” topic (with `X-
 
 ## Commands to run after code changes
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) calls the same targets:
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) calls the same targets, except that it runs the two `make vuln` scanners as separate actions:
 
 ```sh
 make lint    # go mod tidy -diff, golangci-lint
