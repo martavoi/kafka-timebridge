@@ -52,7 +52,7 @@ updates:
     commit-message:
       prefix: "[docker] "
 
-  # The broker and databases the e2e tests run on. A database's major is a
+  # The broker and databases of the local stack. A database's major is a
   # decision about what we support, not an update.
   - package-ecosystem: docker-compose
     directory: /
@@ -62,7 +62,7 @@ updates:
       default-days: 7
     labels: [dependencies]
     groups:
-      e2e:
+      compose:
         patterns: ["*"]
     ignore:
       - dependency-name: mongo

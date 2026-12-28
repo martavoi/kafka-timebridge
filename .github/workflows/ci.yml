@@ -158,13 +158,13 @@ jobs:
         include:
           - backend: memory
             scale: 1
-            prebuilt: ""
+            image: "" # built from source, as docker compose does
           - backend: mongodb
             scale: 2
-            prebuilt: "1"
+            image: ghcr.io/martavoi/kafka-timebridge:latest
           - backend: couchbase
             scale: 2
-            prebuilt: "1"
+            image: ghcr.io/martavoi/kafka-timebridge:latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,7 +182,7 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
           SCALE: ${{ matrix.scale }}
-          PREBUILT: ${{ matrix.prebuilt }}
+          E2E_IMAGE: ${{ matrix.image }}
 
   # Known vulnerabilities in the code the program actually calls.
   govulncheck:

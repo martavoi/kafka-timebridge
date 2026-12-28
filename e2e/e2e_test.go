@@ -48,7 +48,7 @@ var _ = Describe("Timebridge", func() {
 		GinkgoHelper()
 		delivery := make(chan kafka.Event, 1)
 		Expect(producer.Produce(&kafka.Message{
-			TopicPartition: kafka.TopicPartition{Topic: &inputTopic, Partition: kafka.PartitionAny},
+			TopicPartition: kafka.TopicPartition{Topic: new(inputTopic), Partition: kafka.PartitionAny},
 			Key:            []byte(run + name),
 			Value:          []byte(name),
 			Headers:        headers,

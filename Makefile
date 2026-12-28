@@ -34,9 +34,10 @@ vuln:
 snapshot:
 	goreleaser release --snapshot --clean
 
-# The whole message lifecycle against a real broker, in Docker:
+# The whole message lifecycle, on a broker, a database and timebridge that the
+# suite starts in Docker (e2e/e2e_suite_test.go):
 #   make e2e BACKEND=mongodb SCALE=2
 BACKEND ?= memory
 SCALE   ?= 1
 e2e:
-	BACKEND=$(BACKEND) SCALE=$(SCALE) ./e2e/run.sh
+	CGO_ENABLED=1 BACKEND=$(BACKEND) SCALE=$(SCALE) go tool ginkgo --timeout 15m ./e2e

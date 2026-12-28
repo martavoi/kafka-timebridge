@@ -28,12 +28,17 @@ A lint finding is fixed in the code. Where one really doesn't apply, `//nolint:<
 ## Local setup
 
 - Go 1.26 with CGO (a C compiler), and [golangci-lint](https://golangci-lint.run/welcome/install/).
-- Docker with the Compose plugin, for `make e2e`.
+- Docker or Podman, for `make e2e`; the Compose plugin, for a local stack.
 - [GoReleaser](https://goreleaser.com/install/), [Zig](https://ziglang.org/download/), [syft](https://github.com/anchore/syft) and Docker Buildx, for `make snapshot` only.
 
 ## E2E testing
 
-`make e2e` ([e2e/run.sh](e2e/run.sh)) starts a broker, a backend and timebridge with Docker Compose, runs [the tests](e2e/e2e_test.go) and tears everything down. It uses a Compose project of its own, so your local stack's data is left alone, but the ports must be free (9092, and the backend's).
+`make e2e` runs [the specs](e2e/e2e_test.go) against the real thing: [the suite](e2e/e2e_suite_test.go) starts a broker, a backend and timebridge (built from source, or the image `E2E_IMAGE` names) with [Testcontainers](https://golang.testcontainers.org/), on free ports, and removes them after. Docker has to be running. For Podman, tell Testcontainers once, in `~/.testcontainers.properties`:
+
+```properties
+provider=podman
+ryuk.container.privileged=true
+```
 
 ```sh
 make e2e                              # in-memory backend, one instance
@@ -41,7 +46,7 @@ make e2e BACKEND=mongodb SCALE=2      # as CI runs it
 make e2e BACKEND=couchbase SCALE=2
 ```
 
-It checks that messages are consumed, stored and delivered at their time (not before, each once), that the timebridge headers are stripped, and that a message without them goes to the error topic. When a test fails, the containers' logs are printed.
+It checks that messages are consumed, stored and delivered at their time (not before, each once), that the timebridge headers are stripped, and that a message without them goes to the error topic. A spec that fails shows what timebridge logged meanwhile.
 
 ## Releasing
 
@@ -65,4 +70,5 @@ Dependabot can't move these, so bump them by hand:
 
 - the Go minor version, in `ci.yml`, `release.yml` and the `Dockerfile` together;
 - in `ci.yml` and `release.yml`: the `version:` of golangci-lint, GoReleaser, Zig, Trivy, zizmor and octocov;
+- the images in `e2e/e2e_suite_test.go`;
 - in the `Makefile`: govulncheck and osv-scanner.
