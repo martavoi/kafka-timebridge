@@ -9,16 +9,28 @@ import (
 	"github.com/martavoi/kafka-timebridge/internal/timebridge/mongodb"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/testcontainers/testcontainers-go"
+	tcmongodb "github.com/testcontainers/testcontainers-go/modules/mongodb"
+	_ "github.com/testcontainers/testcontainers-go/modules/podman" // for provider=podman
 )
 
-// Needs MongoDB on localhost. Serial: a batch takes any spec's messages.
-var _ = Describe("Backend", Label("integration"), Serial, func() {
+var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, func() {
+	var address string
+
+	BeforeAll(func(ctx SpecContext) {
+		server, err := tcmongodb.Run(ctx, "mongo:7.0.20-jammy")
+		DeferCleanup(func() error { return testcontainers.TerminateContainer(server) })
+		Expect(err).NotTo(HaveOccurred())
+		address, err = server.ConnectionString(ctx)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	connect := func(ctx context.Context, ttlSeconds int) timebridge.Backend {
 		GinkgoHelper()
 		backend, err := mongodb.NewBackend(timebridge.MongoDBConfig{
 			Database:         "timebridge-test",
 			Collection:       "messages",
-			ConnectionString: "mongodb://localhost:27017",
+			ConnectionString: address,
 			ConnectTimeout:   2,
 			WriteTimeout:     2,
 			ReadTimeout:      10, // a batch takes three steps

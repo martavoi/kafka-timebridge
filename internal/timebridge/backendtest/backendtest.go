@@ -132,7 +132,7 @@ func Claims(connect func(ctx context.Context, ttlSeconds int) timebridge.Backend
 				}
 			}
 			return claimed, nil
-		}).WithContext(ctx).WithTimeout(10 * time.Second).WithPolling(100 * time.Millisecond).
+		}).WithContext(ctx).WithTimeout(30 * time.Second).WithPolling(100 * time.Millisecond).
 			Should(ContainElements(keys))
 
 		Expect(claimed).To(ConsistOf(keys), "a message was claimed twice")
@@ -192,6 +192,6 @@ func claim(ctx context.Context, backend timebridge.Backend, keys ...string) []ti
 			got[i] = m.Key
 		}
 		g.Expect(got).To(ConsistOf(keys))
-	}).WithContext(ctx).WithTimeout(10 * time.Second).WithPolling(100 * time.Millisecond).Should(Succeed())
+	}).WithContext(ctx).WithTimeout(30 * time.Second).WithPolling(100 * time.Millisecond).Should(Succeed())
 	return found
 }

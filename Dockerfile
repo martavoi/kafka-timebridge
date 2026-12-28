@@ -1,6 +1,7 @@
-# Two images from one runtime: `release` takes the binaries GoReleaser built
-# (.goreleaser.yaml), and the default target builds from source, for
-# docker compose on a developer's machine.
+# Two images from one runtime: `source` builds from source, for docker compose
+# and the e2e tests, and `release` takes the binaries GoReleaser built
+# (.goreleaser.yaml). Docker's classic builder, which Testcontainers uses,
+# builds every stage above its target, so `release` comes last.
 
 # Build stage
 FROM golang:1.26.12-alpine3.25 AS builder
@@ -43,10 +44,10 @@ WORKDIR /app
 USER timebridge
 ENTRYPOINT ["./kafka-timebridge"]
 
+FROM runtime AS source
+COPY --from=builder --chown=timebridge:timebridge /app/kafka-timebridge .
+
 # GoReleaser's build context holds a binary per platform, in <os>/<arch>/
 FROM runtime AS release
 ARG TARGETPLATFORM TARGETARCH
 COPY --chown=timebridge:timebridge $TARGETPLATFORM/kafka-timebridge-linux-$TARGETARCH ./kafka-timebridge
-
-FROM runtime
-COPY --from=builder --chown=timebridge:timebridge /app/kafka-timebridge .

@@ -60,6 +60,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: source
     hostname: timebridge
     depends_on:
       broker:

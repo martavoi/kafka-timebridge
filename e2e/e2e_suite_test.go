@@ -11,6 +11,7 @@ import (
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/testcontainers/testcontainers-go"
@@ -62,11 +63,12 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	image := testcontainers.WithImage(os.Getenv("E2E_IMAGE"))
 	if os.Getenv("E2E_IMAGE") == "" {
 		image = testcontainers.WithDockerfile(testcontainers.FromDockerfile{
-			Context:        "..",
-			Repo:           "timebridge-e2e",
-			Tag:            "latest",
-			KeepImage:      true,
-			BuildLogWriter: GinkgoWriter,
+			Context:              "..",
+			Repo:                 "timebridge-e2e",
+			Tag:                  "latest",
+			KeepImage:            true,
+			BuildLogWriter:       GinkgoWriter,
+			BuildOptionsModifier: func(o *client.ImageBuildOptions) { o.Target = "source" },
 		})
 	}
 	for i := range scale {
@@ -127,6 +129,7 @@ func startBackend(ctx context.Context, stack *testcontainers.DockerNetwork, back
 			"COUCHBASE_BUCKET":            "timebridge",
 			"COUCHBASE_SCOPE":             "_default",
 			"COUCHBASE_COLLECTION":        "_default",
+			"COUCHBASE_QUERY_TIMEOUT":     "30", // the first on a new server takes a while
 		}
 	default:
 		return map[string]string{"BACKEND": backend}

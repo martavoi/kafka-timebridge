@@ -15,7 +15,7 @@ CI ([ci.yml](.github/workflows/ci.yml)) runs on every pull request, on `main`, a
 | Check | What it runs | Locally |
 |-----|----------------|---|
 | **lint** | `go mod tidy -diff` and [golangci-lint](https://golangci-lint.run/) ([.golangci.yml](.golangci.yml)) | `make lint` |
-| **test** | [Ginkgo](https://onsi.github.io/ginkgo/) specs with the race detector | `make test` |
+| **test** | [Ginkgo](https://onsi.github.io/ginkgo/) specs with the race detector, and the database backends on real servers | `make test integration` |
 | **coverage** | Unit tests run at least 80% of the lines you change ([.octocov.yml](.octocov.yml)) | `make test`, then `go tool cover -html=coverage.out` |
 | **build** | A GoReleaser snapshot: both binaries and the image, scanned by Trivy | `make snapshot` |
 | **e2e** (memory, mongodb, couchbase) | The whole message lifecycle against a real broker | `make e2e BACKEND=mongodb SCALE=2` |
@@ -28,7 +28,7 @@ A lint finding is fixed in the code. Where one really doesn't apply, `//nolint:<
 ## Local setup
 
 - Go 1.26 with CGO (a C compiler), and [golangci-lint](https://golangci-lint.run/welcome/install/).
-- Docker or Podman, for `make e2e`; the Compose plugin, for a local stack.
+- Docker or Podman, for `make integration` and `make e2e`; the Compose plugin, for a local stack.
 - [GoReleaser](https://goreleaser.com/install/), [Zig](https://ziglang.org/download/), [syft](https://github.com/anchore/syft) and Docker Buildx, for `make snapshot` only.
 
 ## E2E testing

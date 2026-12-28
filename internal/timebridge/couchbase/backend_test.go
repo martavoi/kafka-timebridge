@@ -9,22 +9,37 @@ import (
 	"github.com/martavoi/kafka-timebridge/internal/timebridge/couchbase"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/testcontainers/testcontainers-go"
+	tccouchbase "github.com/testcontainers/testcontainers-go/modules/couchbase"
+	_ "github.com/testcontainers/testcontainers-go/modules/podman" // for provider=podman
 )
 
-// Needs Couchbase on localhost, with the bucket, scope, collection and user
-// below. Serial: a batch takes any spec's messages.
-var _ = Describe("Backend", Label("integration"), Serial, func() {
+var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, func() {
+	var (
+		server  *tccouchbase.CouchbaseContainer
+		address string
+	)
+
+	BeforeAll(func(ctx SpecContext) {
+		var err error
+		server, err = tccouchbase.Run(ctx, "couchbase/server:7.6.5", tccouchbase.WithBuckets(tccouchbase.NewBucket("timebridge")))
+		DeferCleanup(func() error { return testcontainers.TerminateContainer(server) })
+		Expect(err).NotTo(HaveOccurred())
+		address, err = server.ConnectionString(ctx)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	connect := func(_ context.Context, ttlSeconds int) timebridge.Backend {
 		GinkgoHelper()
 		backend, err := couchbase.NewBackend(timebridge.CouchbaseConfig{
-			Bucket:           "timebridge-test",
-			Scope:            "timebridge",
-			Collection:       "messages",
-			Username:         "timebridge-test",
-			Password:         "123456",
-			ConnectionString: "couchbase://localhost",
+			Bucket:           "timebridge",
+			Scope:            "_default",
+			Collection:       "_default",
+			Username:         server.Username(),
+			Password:         timebridge.SecretString(server.Password()),
+			ConnectionString: address,
 			UpsertTimeout:    2,
-			QueryTimeout:     6,
+			QueryTimeout:     30, // the first on a new server takes a while
 			RemoveTimeout:    2,
 			IndexTimeout:     30,
 			AutoCreateIndex:  true,

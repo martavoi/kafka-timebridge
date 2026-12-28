@@ -44,7 +44,7 @@ jobs:
           install-only: true
       - run: make lint
 
-  # Unit tests with the race detector.
+  # Unit tests with the race detector, then the database backends on real servers.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -63,6 +63,7 @@ jobs:
           name: coverage
           path: coverage.out
           if-no-files-found: error
+      - run: make integration
 
   # Fails a pull request whose changed lines the unit tests don't run
   # (.octocov.yml). On main it stores the report to compare with.

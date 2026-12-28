@@ -25,5 +25,5 @@ make lint build
 ```
 
 ## Notes
-- The specs labelled `integration` (Couchbase, MongoDB) need a live instance on localhost: `go tool ginkgo --label-filter=integration ./internal/timebridge/mongodb`.
+- The specs labelled `integration` (Couchbase, MongoDB) start their server in Docker: `make integration`, or one of them with `go tool ginkgo --label-filter=integration ./internal/timebridge/mongodb`.
 - The e2e specs live in `./e2e/`: use the `/e2e` skill.
