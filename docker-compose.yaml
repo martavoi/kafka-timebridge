@@ -1,6 +1,6 @@
 services:
   broker:
-    image: apache/kafka:4.2.0
+    image: apache/kafka:4.4.0
     hostname: broker
     ports:
       - 9092:9092
@@ -44,7 +44,7 @@ services:
       - couchbase-logs:/opt/couchbase/var/lib/couchbase/logs
 
   mongodb:
-    image: mongo:7.0.20-jammy
+    image: mongo:7.0.50-jammy
     hostname: mongodb
     ports:
       - 27017:27017
