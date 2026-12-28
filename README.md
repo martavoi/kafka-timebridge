@@ -208,7 +208,7 @@ With a persistent backend, delivery is **at least once**: a message isn't lost, 
 | Destination topic doesn't exist, or doesn't take a message that large | It goes to the error topic. Without one, it stays in the backend and is retried |
 | Backend or error topic down while receiving | The message stays in Kafka and is retried until they are back. After a minute Kafka gives the partitions of the instance to others, so one that is cut off from the backend doesn't hold up messages the others can take. The message it was retrying may then be stored twice |
 | Backend down while delivering | Retried until it is back, at most about 45 seconds apart |
-| Kafka down while delivering | The daemon gives up on a send after two thirds of the claim TTL, before another instance may claim the message, and tries again later |
+| Kafka down while delivering | The daemon keeps trying to send its batch for 5 minutes and claims no other. Once the claims expire, an instance that reaches Kafka delivers the messages, so they are about a claim TTL late. The first instance may deliver them again when Kafka is back |
 | An instance dies | Another delivers its messages once their claims expire, and receives in its place once Kafka notices (45 seconds) |
 
 Set `KAFKA_ERROR_TOPIC` in production, and alert on `level=ERROR` in the log: the daemon keeps running through an outage. It exits only if it can't start, or on a fatal error of its Kafka client, so run it under something that restarts it.

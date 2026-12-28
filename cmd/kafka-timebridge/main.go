@@ -100,7 +100,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	logger.Debug("Successfully subscribed to topic", "topic", cfg.Kafka.Topic)
 
 	// The producer serves both the scheduler and the error topic
-	producer, err := kafka.NewProducer(producerConfig(cfg.Kafka, cfg.ClaimTTL()))
+	producer, err := kafka.NewProducer(producerConfig(cfg.Kafka))
 	if err != nil {
 		return fmt.Errorf("create Kafka producer: %w", err)
 	}
@@ -246,14 +246,14 @@ func consumerConfig(cfg timebridge.KafkaConfig) *kafka.ConfigMap {
 	return &config
 }
 
-// producerConfig has the producer give up on a message well before its claim
-// expires. By default it tries for five minutes, while another instance claims
-// the message and sends it too.
-func producerConfig(cfg timebridge.KafkaConfig, claimTTL time.Duration) *kafka.ConfigMap {
+// producerConfig leaves message.timeout.ms at its five minutes, far above the
+// claim TTL, on purpose. An instance that can't reach Kafka is then busy with
+// one batch and claims no other, while its claims expire and another instance
+// delivers the messages. When Kafka is back they may be delivered twice.
+func producerConfig(cfg timebridge.KafkaConfig) *kafka.ConfigMap {
 	config := clientConfig(cfg)
-	config["message.timeout.ms"] = int(claimTTL.Milliseconds() * 2 / 3)
 	// How long a topic may be unknown before it counts as missing.
-	config["topic.metadata.propagation.max.ms"] = int(claimTTL.Milliseconds() / 3)
+	config["topic.metadata.propagation.max.ms"] = 10000
 	return &config
 }
 

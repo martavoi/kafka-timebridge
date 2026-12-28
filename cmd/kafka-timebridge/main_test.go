@@ -23,18 +23,7 @@ var _ = Describe("The Kafka client's configuration", func() {
 	})
 
 	It("gives the producer no consumer group", func() {
-		Expect(*producerConfig(timebridge.KafkaConfig{}, 30*time.Second)).NotTo(HaveKey("group.id"))
-	})
-
-	// Another instance may send the message from then on.
-	It("has the producer give up on a message before its claim expires", func() {
-		config := *producerConfig(timebridge.KafkaConfig{SecurityProtocol: "PLAINTEXT"}, 30*time.Second)
-		Expect(config).To(HaveKeyWithValue("message.timeout.ms", 20000))
-		Expect(config).To(HaveKeyWithValue("topic.metadata.propagation.max.ms", 10000))
-
-		producer, err := kafka.NewProducer(&config)
-		Expect(err).NotTo(HaveOccurred())
-		producer.Close()
+		Expect(*producerConfig(timebridge.KafkaConfig{})).NotTo(HaveKey("group.id"))
 	})
 
 	It("has the security protocol without credentials too", func() {
