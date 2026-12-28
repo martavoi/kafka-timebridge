@@ -13,20 +13,29 @@ import (
 )
 
 var _ = Describe("Backend", func() {
-	backendtest.Stores(0, func(context.Context) timebridge.Backend { return memory.NewBackend() })
-
 	var backend *memory.Backend
 
 	BeforeEach(func() {
-		backend = memory.NewBackend()
+		backend = nil
 	})
 
-	It("is empty at first", func(ctx SpecContext) {
-		Expect(backend.ReadBatch(ctx, 10)).To(BeEmpty())
-		Expect(backend.Len()).To(BeZero())
+	// Only one process can use it, so every connection is to the same one.
+	connect := func(_ context.Context, ttlSeconds int) timebridge.Backend {
+		if backend == nil {
+			backend = memory.NewBackend(time.Duration(ttlSeconds) * time.Second)
+		}
+		return backend
+	}
+
+	Describe("messages", func() {
+		backendtest.Stores(0, func(ctx context.Context) timebridge.Backend { return connect(ctx, 30) })
+	})
+	Describe("claims", func() {
+		backendtest.Claims(connect)
 	})
 
 	It("returns the oldest messages when there are more than the limit", func(ctx SpecContext) {
+		backend := connect(ctx, 30)
 		for _, m := range []timebridge.Message{
 			{Key: []byte("newest"), When: time.Now().Add(-1 * time.Hour)},
 			{Key: []byte("oldest"), When: time.Now().Add(-3 * time.Hour)},
@@ -40,13 +49,11 @@ var _ = Describe("Backend", func() {
 			HaveField("Message.Key", []byte("oldest")),
 			HaveField("Message.Key", []byte("middle")),
 		))
+		Expect(backend.ReadBatch(ctx, 2)).To(HaveExactElements(HaveField("Message.Key", []byte("newest"))))
 	})
 
-	It("ignores the deletion of a message it doesn't have", func(ctx SpecContext) {
-		Expect(backend.Delete(ctx, "unknown")).To(Succeed())
-	})
-
-	It("takes concurrent writes, and forgets them all when cleared", func(ctx SpecContext) {
+	It("takes concurrent writes", func(ctx SpecContext) {
+		backend := connect(ctx, 30)
 		const writers = 10
 		var wg sync.WaitGroup
 		for range writers {
@@ -57,11 +64,7 @@ var _ = Describe("Backend", func() {
 			})
 		}
 		wg.Wait()
-		Expect(backend.Len()).To(Equal(writers))
 
-		backend.Clear()
-
-		Expect(backend.Len()).To(BeZero())
-		Expect(backend.ReadBatch(ctx, writers)).To(BeEmpty())
+		Expect(backend.ReadBatch(ctx, 2*writers)).To(HaveLen(writers))
 	})
 })

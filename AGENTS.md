@@ -4,7 +4,7 @@ This file summarizes how the **kafka-timebridge** repo is structured and how cha
 
 ## What this project is
 
-A Go daemon that consumes messages from a Kafka “timebridge” topic (with `X-Timebridge-When` / `X-Timebridge-Where` headers), stores them until the delivery time, and produces them to the destination topic. Optional error topic for messages with missing or invalid headers, and for backend write failures. Backends: **memory** (default), **Couchbase**, **MongoDB**.
+A Go daemon that consumes messages from a Kafka “timebridge” topic (with `X-Timebridge-When` / `X-Timebridge-Where` headers), stores them until the delivery time, and produces them to the destination topic. Optional error topic for messages that can't be scheduled or delivered. Backends: **memory** (default), **Couchbase**, **MongoDB**.
 
 ## Repository layout
 
@@ -42,6 +42,7 @@ A pushed `vX.Y.Z` tag releases ([`.goreleaser.yaml`](.goreleaser.yaml), [CONTRIB
 ## Conventions when editing
 
 - The acceptor stores a message's Kafka offset only after the backend has the message (`enable.auto.offset.store` is off): keep that order, or a crash loses messages.
+- The producer's `message.timeout.ms` stays below the claim TTL, or a second instance sends a message the first is still trying to send.
 - Prefer small, task-focused diffs; follow naming and patterns in surrounding code.
 - A new setting is a field and a row in `settings` in [`internal/timebridge/config.go`](internal/timebridge/config.go), which also defines its flag. Flags override env.
 - A new storage backend should implement [`timebridge.Backend`](internal/timebridge/backend.go) in a package under `internal/timebridge/<backend>/`, whose suite runs the shared specs in [`internal/timebridge/backendtest`](internal/timebridge/backendtest/).

@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,6 +12,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+// bsonObjectTooLarge is the server's error code for a document above 16 MB.
+const bsonObjectTooLarge = 10334
 
 type MessageHeader struct {
 	Key   string `bson:"key"`
@@ -120,6 +124,10 @@ func (b *Backend) Write(ctx context.Context, m timebridge.Message) (*timebridge.
 	defer cancel()
 
 	_, err := b.collection.InsertOne(writeCtx, doc)
+	var serverErr mongo.ServerError
+	if errors.As(err, &serverErr) && serverErr.HasErrorCode(bsonObjectTooLarge) {
+		return nil, fmt.Errorf("%w: %w", timebridge.ErrRefused, err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package timebridge
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"time"
@@ -67,30 +68,28 @@ var _ = Describe("Acceptor", func() {
 		)
 	})
 
-	// No blank header between them.
-	It("sends the error topic the original headers and the error, nothing else", func() {
-		original := kafka.Header{Key: "trace-id", Value: []byte("abc")}
-
-		Expect(errorTopicHeaders([]kafka.Header{original}, errors.New("boom"))).To(HaveExactElements(
-			original,
-			kafka.Header{Key: HeaderTimebridgeError, Value: []byte("boom")},
-		))
-	})
-
 	Describe("a message from Kafka", func() {
 		const in, errorTopic = "in", "errors"
 		trace := kafka.Header{Key: "trace-id", Value: []byte("abc")}
+		when := time.Now().Add(time.Hour).Truncate(time.Second)
+		valid := []kafka.Header{
+			trace,
+			{Key: HeaderTimebridgeWhen, Value: []byte(when.Format(time.RFC3339))},
+			{Key: HeaderTimebridgeWhere, Value: []byte("out")},
+		}
+		down := errors.New("backend is down")
 
 		var (
-			broker  mockKafka
-			backend *fakeBackend
+			broker   mockKafka
+			backend  *fakeBackend
+			consumer *kafka.Consumer
+			acceptor *Acceptor
 		)
 
 		BeforeEach(func() {
 			broker, backend = startKafka(in, errorTopic), &fakeBackend{}
-			acceptor, err := NewAcceptorWithErrorTopic(slog.New(slog.DiscardHandler), broker.subscribe(in), backend, broker.producer, errorTopic, 100)
-			Expect(err).NotTo(HaveOccurred())
-			inBackground(acceptor.Run)
+			consumer = broker.subscribe(in)
+			acceptor = NewAcceptor(slog.New(slog.NewTextHandler(GinkgoWriter, nil)), consumer, backend, NewErrorTopic(broker.producer, errorTopic), 100)
 		})
 
 		send := func(headers ...kafka.Header) {
@@ -104,11 +103,20 @@ var _ = Describe("Acceptor", func() {
 			}, nil)).To(Succeed())
 		}
 
+		// Kafka delivers a message again if its offset wasn't stored.
+		expectRedelivery := func() {
+			GinkgoHelper()
+			_, err := consumer.Commit()
+			Expect(err).To(MatchError(kafka.NewError(kafka.ErrNoOffset, "Local: No offset stored", false)))
+		}
+		expectProcessed := func() {
+			GinkgoHelper()
+			Eventually(consumer.Commit).WithTimeout(5 * time.Second).Should(HaveExactElements(HaveField("Offset", kafka.Offset(1))))
+		}
+
 		It("is saved for its time and topic", func() {
-			when := time.Now().Add(time.Hour).Truncate(time.Second)
-			send(trace,
-				kafka.Header{Key: HeaderTimebridgeWhen, Value: []byte(when.Format(time.RFC3339))},
-				kafka.Header{Key: HeaderTimebridgeWhere, Value: []byte("out")})
+			send(valid...)
+			inBackground(acceptor.Run)
 
 			Eventually(backend.saved).WithTimeout(30 * time.Second).Should(HaveExactElements(And(
 				HaveField("Key", []byte("key")),
@@ -117,40 +125,89 @@ var _ = Describe("Acceptor", func() {
 				HaveField("When", BeTemporally("==", when)),
 				HaveField("Where", "out"),
 			)))
+			expectProcessed()
 		})
+
+		It("is saved once the backend is back", func() {
+			backend.writeErrs = []error{down}
+			send(valid...)
+			inBackground(acceptor.Run)
+
+			Eventually(backend.saved).WithTimeout(30 * time.Second).Should(HaveLen(1))
+			expectProcessed()
+		})
+
+		It("stays in Kafka, and the acceptor fails, when the backend stays down", func(ctx SpecContext) {
+			acceptor.retryFor = time.Millisecond
+			backend.writeErrs = []error{down}
+			send(valid...)
+
+			Expect(acceptor.Run(ctx)).To(MatchError(down))
+			expectRedelivery()
+		}, SpecTimeout(30*time.Second))
 
 		It("goes to the error topic, with the reason, when it can't be scheduled", func() {
 			send(trace)
+			inBackground(acceptor.Run)
 
 			rejected := receive(broker.subscribe(errorTopic))
 
 			Expect(string(rejected.Key)).To(Equal("key"))
 			Expect(rejected.Headers).To(HaveExactElements(trace, HaveField("Key", HeaderTimebridgeError)))
 			Expect(backend.saved()).To(BeEmpty())
+			expectProcessed()
 		})
+
+		It("goes to the error topic when the backend refuses it", func() {
+			backend.writeErrs = []error{ErrRefused}
+			send(valid...)
+			inBackground(acceptor.Run)
+
+			Expect(receive(broker.subscribe(errorTopic)).Headers).To(ContainElements(valid))
+			expectProcessed()
+		})
+
+		It("is passed over when it can't be scheduled and there is no error topic", func() {
+			acceptor.errorTopic = nil
+			send(trace)
+			inBackground(acceptor.Run)
+
+			expectProcessed()
+		})
+
+		It("is passed over when it is too large for the error topic", func() {
+			send(kafka.Header{Key: "large", Value: make([]byte, 1500)})
+			small, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": broker.brokers, "message.max.bytes": 1000})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(small.Close)
+			acceptor.errorTopic = NewErrorTopic(small, errorTopic)
+			inBackground(acceptor.Run)
+
+			expectProcessed()
+		})
+
+		It("stays in Kafka, and the acceptor fails, when the error topic can't be reached", func(ctx SpecContext) {
+			acceptor.retryFor = time.Millisecond
+			acceptor.errorTopic = NewErrorTopic(newProducer("localhost:1"), errorTopic)
+			send(trace)
+
+			Expect(acceptor.Run(ctx)).To(MatchError(ContainSubstring("error topic")))
+			expectRedelivery()
+		}, SpecTimeout(30*time.Second))
+
+		It("stays in Kafka when the acceptor is stopped before it is saved", func(ctx SpecContext) {
+			running, stop := context.WithCancel(ctx)
+			backend.onCall = stop
+			backend.writeErrs = []error{down}
+			send(valid...)
+
+			Expect(acceptor.Run(running)).To(Succeed())
+			expectRedelivery()
+		}, SpecTimeout(30*time.Second))
 	})
 
-	It("leaves a message to be redelivered when it stops before the error topic has it", func() {
-		broker := startKafka("in")
-		topic := "in"
-		Expect(broker.producer.Produce(&kafka.Message{TopicPartition: kafka.TopicPartition{Topic: &topic}}, nil)).To(Succeed())
-		unreachable, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": "localhost:1"})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(unreachable.Close)
-		go func() { // its connection errors, which Len would count
-			for e := range unreachable.Events() {
-				GinkgoWriter.Println(e)
-			}
-		}()
-		consumer := broker.subscribe("in")
-		acceptor, err := NewAcceptorWithErrorTopic(slog.New(slog.DiscardHandler), consumer, &fakeBackend{}, unreachable, "errors", 100)
-		Expect(err).NotTo(HaveOccurred())
-
-		stop := inBackground(acceptor.Run)
-		Eventually(unreachable.Len).WithTimeout(30 * time.Second).Should(Equal(1))
-		Expect(stop()).To(Succeed())
-
-		_, err = consumer.Commit()
-		Expect(err).To(MatchError(kafka.NewError(kafka.ErrNoOffset, "Local: No offset stored", false)))
+	It("fails on a fatal error of Kafka's client, and only on that", func(ctx SpecContext) {
+		Expect(acceptor.handle(ctx, kafka.NewError(kafka.ErrTransport, "broker down", false))).To(Succeed())
+		Expect(acceptor.handle(ctx, kafka.NewError(kafka.ErrFenced, "fenced", true))).To(MatchError(ContainSubstring("fenced")))
 	})
 })

@@ -2,6 +2,7 @@ package timebridge
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -23,17 +24,23 @@ type StoredMessage struct {
 	Key string
 }
 
+// ErrRefused is a backend's error for a message it can never save.
+var ErrRefused = errors.New("refused by the backend")
+
 type BackendWriter interface {
+	// Write saves a message. Any error but ErrRefused is worth a retry.
 	Write(ctx context.Context, message Message) (*StoredMessage, error)
 }
 
 type BackendReader interface {
 	// ReadBatch returns messages that are ready to be delivered (when <= now)
-	// ordered by 'When' field in ascending order (oldest first), limited by the specified count
+	// ordered by 'When' field in ascending order (oldest first), limited by the specified count.
+	// It claims them: no other call returns them until the claim expires.
 	ReadBatch(ctx context.Context, limit int) ([]StoredMessage, error)
 }
 
 type BackendDeleter interface {
+	// Delete removes a message. One that isn't there is no error.
 	Delete(ctx context.Context, key string) error
 }
 

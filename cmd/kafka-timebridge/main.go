@@ -100,18 +100,20 @@ func run(cmd *cobra.Command, _ []string) error {
 	logger.Debug("Successfully subscribed to topic", "topic", cfg.Kafka.Topic)
 
 	// The producer serves both the scheduler and the error topic
-	producer, err := kafka.NewProducer(producerConfig(cfg.Kafka))
+	producer, err := kafka.NewProducer(producerConfig(cfg.Kafka, cfg.ClaimTTL()))
 	if err != nil {
 		return fmt.Errorf("create Kafka producer: %w", err)
 	}
 	defer producer.Close()
 	go logKafkaEvents(logger, producer.Logs())
+	go logProducerEvents(logger, producer.Events())
 
-	acceptor, err := newAcceptor(logger, consumer, backend, producer, cfg.Kafka)
-	if err != nil {
-		return fmt.Errorf("create acceptor: %w", err)
+	errorTopic := timebridge.NewErrorTopic(producer, cfg.Kafka.ErrorTopic)
+	if errorTopic == nil {
+		logger.Warn("No error topic configured: a message that can't be scheduled is only logged")
 	}
-	scheduler := timebridge.NewScheduler(logger, backend, producer, cfg.Scheduler)
+	acceptor := timebridge.NewAcceptor(logger, consumer, backend, errorTopic, cfg.Kafka.PollTimeoutMs)
+	scheduler := timebridge.NewScheduler(logger, backend, producer, errorTopic, cfg.Scheduler)
 
 	return supervise(cmd.Context(), logger, acceptor.Run, scheduler.Run)
 }
@@ -180,7 +182,7 @@ func newBackend(ctx context.Context, logger *slog.Logger, cfg timebridge.Config)
 	switch cfg.Backend {
 	case timebridge.BackendMemory:
 		logger.Info("Using memory backend")
-		return memory.NewBackend(), nil
+		return memory.NewBackend(cfg.ClaimTTL()), nil
 	case timebridge.BackendCouchbase:
 		logger.Info("Using Couchbase backend")
 		backend, err := couchbase.NewBackend(cfg.Couchbase)
@@ -241,8 +243,14 @@ func consumerConfig(cfg timebridge.KafkaConfig) *kafka.ConfigMap {
 	return &config
 }
 
-func producerConfig(cfg timebridge.KafkaConfig) *kafka.ConfigMap {
+// producerConfig has the producer give up on a message well before its claim
+// expires. By default it tries for five minutes, while another instance claims
+// the message and sends it too.
+func producerConfig(cfg timebridge.KafkaConfig, claimTTL time.Duration) *kafka.ConfigMap {
 	config := clientConfig(cfg)
+	config["message.timeout.ms"] = int(claimTTL.Milliseconds() * 2 / 3)
+	// How long a topic may be unknown before it counts as missing.
+	config["topic.metadata.propagation.max.ms"] = int(claimTTL.Milliseconds() / 3)
 	return &config
 }
 
@@ -252,12 +260,12 @@ func logKafkaEvents(logger *slog.Logger, events <-chan kafka.LogEvent) {
 	}
 }
 
-func newAcceptor(logger *slog.Logger, consumer *kafka.Consumer, backend timebridge.Backend, producer *kafka.Producer, cfg timebridge.KafkaConfig) (*timebridge.Acceptor, error) {
-	if cfg.ErrorTopic == "" {
-		return timebridge.NewAcceptor(logger, consumer, backend, cfg.PollTimeoutMs)
+// logProducerEvents logs the producer's connection errors. Unread, they would
+// fill its channel. Delivery reports have channels of their own.
+func logProducerEvents(logger *slog.Logger, events <-chan kafka.Event) {
+	for e := range events {
+		logger.Warn("Kafka producer", "event", e)
 	}
-	logger.Info("Error topic configured", "error_topic", cfg.ErrorTopic)
-	return timebridge.NewAcceptorWithErrorTopic(logger, consumer, backend, producer, cfg.ErrorTopic, cfg.PollTimeoutMs)
 }
 
 // supervise runs the acceptor and the scheduler until a signal arrives or one

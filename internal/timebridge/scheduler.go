@@ -2,7 +2,6 @@ package timebridge
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -10,18 +9,27 @@ import (
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 )
 
+// stopWithin is how long a batch may take to finish once the scheduler is told
+// to stop. A message delivered but not deleted would be delivered again.
+const stopWithin = 4 * time.Second
+
 type Scheduler struct {
-	logger   *slog.Logger
-	backend  Backend
-	producer *kafka.Producer
-	config   SchedulerConfig
+	logger     *slog.Logger
+	backend    Backend
+	producer   *kafka.Producer
+	errorTopic *ErrorTopic
+	config     SchedulerConfig
 }
 
-func NewScheduler(logger *slog.Logger, backend Backend, producer *kafka.Producer, config SchedulerConfig) *Scheduler {
-	return &Scheduler{logger: logger, backend: backend, producer: producer, config: config}
+// NewScheduler takes a nil errorTopic if there is none.
+func NewScheduler(logger *slog.Logger, backend Backend, producer *kafka.Producer, errorTopic *ErrorTopic, config SchedulerConfig) *Scheduler {
+	return &Scheduler{logger: logger, backend: backend, producer: producer, errorTopic: errorTopic, config: config}
 }
 
 func (s *Scheduler) Run(ctx context.Context) error {
+	finishCtx, cancel := outlive(ctx, stopWithin)
+	defer cancel()
+
 	for ctx.Err() == nil {
 		batch, err := s.readBatch(ctx)
 		if err != nil {
@@ -40,19 +48,31 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		}
 
 		deliveryChan := make(chan kafka.Event, len(batch))
-		produced := s.produceBatch(ctx, batch, deliveryChan)
-		if err := s.awaitDeliveries(ctx, deliveryChan, produced); err != nil {
-			return err
-		}
+		produced := s.produceBatch(finishCtx, batch, deliveryChan)
+		s.awaitDeliveries(finishCtx, deliveryChan, produced)
 	}
 	return nil
+}
+
+// outlive returns a context that ends the given while after ctx does.
+func outlive(ctx context.Context, by time.Duration) (context.Context, context.CancelFunc) {
+	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(by):
+			cancel()
+		case <-longer.Done():
+		}
+	})
+	return longer, func() { stop(); cancel() }
 }
 
 func schedulerBackOff() *backoff.ExponentialBackOff {
 	b := backoff.NewExponentialBackOff()
 	b.InitialInterval = 2 * time.Second
 	b.Multiplier = 2
-	b.MaxInterval = 1 * time.Hour
+	// Also how late it may notice that the backend is back.
+	b.MaxInterval = 30 * time.Second
 	return b
 }
 
@@ -77,7 +97,7 @@ func (s *Scheduler) produceBatch(ctx context.Context, batch []StoredMessage, del
 		logger := s.logger.With("where", message.Where, "when", message.When, "backend_key", message.Key)
 		logger.Debug("Producing message...")
 		if err := s.produce(ctx, logger, message, deliveryChan); err != nil {
-			logger.Error("Failed to produce message, skipping...", "error", err)
+			s.undelivered(ctx, logger, message, err)
 			continue
 		}
 		produced++
@@ -89,23 +109,17 @@ func (s *Scheduler) produceBatch(ctx context.Context, batch []StoredMessage, del
 
 // produce hands one message to the producer, retrying while its queue is full.
 func (s *Scheduler) produce(ctx context.Context, logger *slog.Logger, message StoredMessage, deliveryChan chan kafka.Event) error {
-	headers := make([]kafka.Header, len(message.Headers))
-	for i, h := range message.Headers {
-		headers[i] = kafka.Header{Key: h.Key, Value: h.Value}
-	}
-
 	kafkaMsg := &kafka.Message{
 		TopicPartition: kafka.TopicPartition{Topic: &message.Where, Partition: kafka.PartitionAny},
 		Key:            message.Message.Key, // Preserve original message key
 		Value:          message.Value,
-		Headers:        headers,
-		Opaque:         message.Key, // Use backend key as opaque data for tracking
+		Headers:        kafkaHeaders(message.Headers),
+		Opaque:         message, // The delivery report brings it back
 	}
 
 	produceOp := func() (any, error) {
 		err := s.producer.Produce(kafkaMsg, deliveryChan)
-		var kafkaErr kafka.Error
-		if err != nil && (!errors.As(err, &kafkaErr) || kafkaErr.Code() != kafka.ErrQueueFull) {
+		if err != nil && !hasCode(err, kafka.ErrQueueFull) {
 			// For non-queue-full errors, don't retry - return a permanent error
 			return nil, backoff.Permanent(err)
 		}
@@ -119,55 +133,84 @@ func (s *Scheduler) produce(ctx context.Context, logger *slog.Logger, message St
 	return err
 }
 
-// awaitDeliveries reads a delivery report per produced message, and deletes
-// the delivered ones from the backend.
-func (s *Scheduler) awaitDeliveries(ctx context.Context, deliveryChan <-chan kafka.Event, produced int) error {
-	delivered := 0
+// awaitDeliveries reads a delivery report per produced message, and settles
+// each.
+func (s *Scheduler) awaitDeliveries(ctx context.Context, deliveryChan <-chan kafka.Event, produced int) {
 	for i := range produced {
 		select {
 		case e := <-deliveryChan:
-			if s.settle(ctx, e) {
-				delivered++
-			}
+			s.settle(ctx, e)
 		case <-ctx.Done():
-			s.logger.Warn("Context cancelled while waiting for delivery reports",
-				"processed", i, "total", produced)
-			return ctx.Err()
+			s.logger.Warn("Stopped while waiting for delivery reports", "processed", i, "total", produced)
+			return
 		}
 	}
-
-	s.logger.Debug("Delivered batch of messages",
-		"delivered", delivered,
-		"failed", produced-delivered,
-		"total", produced)
-	return nil
+	s.logger.Debug("Batch finished", "total", produced)
 }
 
-// settle acts on a delivery report: a delivered message leaves the backend,
-// any other stays, to be claimed again. It says whether the message is done.
-func (s *Scheduler) settle(ctx context.Context, event kafka.Event) bool {
-	m, ok := event.(*kafka.Message)
+// settle acts on a delivery report: a delivered message leaves the backend.
+func (s *Scheduler) settle(ctx context.Context, event kafka.Event) {
+	report, ok := event.(*kafka.Message)
 	if !ok {
 		s.logger.Error("Kafka error during delivery", "event", event)
-		return false
+		return
 	}
-
-	logger := s.logger.With("topic", *m.TopicPartition.Topic, "offset", m.TopicPartition.Offset, "backend_key", m.Opaque)
-	if m.TopicPartition.Error != nil {
-		logger.Error("Message delivery failed", "error", m.TopicPartition.Error)
-		return false
-	}
-
-	backendKey, ok := m.Opaque.(string)
+	message, ok := report.Opaque.(StoredMessage)
 	if !ok {
-		logger.Error("Delivery report carries no backend key, message stays in the backend")
-		return false
+		s.logger.Error("Delivery report carries no message", "report", report)
+		return
 	}
 
-	if err := s.backend.Delete(ctx, backendKey); err != nil {
-		logger.Error("Failed to delete message from backend", "error", err)
-		return false
+	logger := s.logger.With("topic", message.Where, "offset", report.TopicPartition.Offset, "backend_key", message.Key)
+	if err := report.TopicPartition.Error; err != nil {
+		s.undelivered(ctx, logger, message, err)
+		return
 	}
 	logger.Info("Message delivered")
-	return true
+	s.delete(ctx, logger, message)
+}
+
+// undelivered leaves a message in the backend, to be claimed again, unless no
+// retry can help: then the error topic takes it, if there is one.
+func (s *Scheduler) undelivered(ctx context.Context, logger *slog.Logger, message StoredMessage, reason error) {
+	// The destination doesn't exist, can't exist, or takes no message this large.
+	hopeless := hasCode(reason, kafka.ErrUnknownTopic, kafka.ErrUnknownTopicOrPart, kafka.ErrTopicException, kafka.ErrMsgSizeTooLarge)
+	if !hopeless || s.errorTopic == nil {
+		logger.Error("Message delivery failed, it will be retried", "error", reason)
+		return
+	}
+
+	headers := append(kafkaHeaders(message.Headers),
+		kafka.Header{Key: HeaderTimebridgeWhen, Value: []byte(message.When.Format(time.RFC3339))},
+		kafka.Header{Key: HeaderTimebridgeWhere, Value: []byte(message.Where)})
+	if err := s.errorTopic.send(ctx, message.Message.Key, message.Value, headers, reason); err != nil {
+		logger.Error("Failed to send message to error topic, it will be retried", "error", err, "delivery_error", reason)
+		return
+	}
+	logger.Error("Message can't be delivered, sent to error topic", "error", reason)
+	s.delete(ctx, logger, message)
+}
+
+// delete removes a message that is done from the backend, retrying with
+// backoff: left there, it would be delivered again.
+func (s *Scheduler) delete(ctx context.Context, logger *slog.Logger, message StoredMessage) {
+	deleteOp := func() (struct{}, error) {
+		return struct{}{}, s.backend.Delete(ctx, message.Key)
+	}
+	notify := func(err error, duration time.Duration) {
+		logger.Warn("Failed to delete message from backend", "error", err, "next_retry", duration)
+	}
+	strategy := backoff.NewExponentialBackOff()
+	strategy.MaxInterval = 5 * time.Second
+	if _, err := backoff.Retry(ctx, deleteOp, backoff.WithNotify(notify), backoff.WithBackOff(strategy)); err != nil {
+		logger.Error("Message stays in the backend and may be delivered again", "error", err)
+	}
+}
+
+func kafkaHeaders(headers []Header) []kafka.Header {
+	converted := make([]kafka.Header, len(headers))
+	for i, h := range headers {
+		converted[i] = kafka.Header{Key: h.Key, Value: h.Value}
+	}
+	return converted
 }

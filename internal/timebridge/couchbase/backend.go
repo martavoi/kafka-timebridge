@@ -2,6 +2,7 @@ package couchbase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -94,6 +95,9 @@ func (s *Backend) Write(_ context.Context, m timebridge.Message) (*timebridge.St
 	_, err := collection.Upsert(key, doc, &gocb.UpsertOptions{
 		Timeout: time.Duration(s.cfg.UpsertTimeout) * time.Second,
 	})
+	if errors.Is(err, gocb.ErrValueTooLarge) {
+		return nil, fmt.Errorf("%w: %w", timebridge.ErrRefused, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -186,5 +190,8 @@ func (s *Backend) Delete(_ context.Context, key string) error {
 	_, err := collection.Remove(key, &gocb.RemoveOptions{
 		Timeout: time.Duration(s.cfg.RemoveTimeout) * time.Second,
 	})
+	if errors.Is(err, gocb.ErrDocumentNotFound) {
+		return nil
+	}
 	return err
 }

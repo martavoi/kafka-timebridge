@@ -34,8 +34,12 @@ const (
 	errorTopic = "e2e-error"
 )
 
-// broker is Kafka's address on this machine.
-var broker string
+var (
+	// broker is Kafka's address on this machine.
+	broker string
+	// instances are the timebridge containers.
+	instances []testcontainers.Container
+)
 
 // The stack, in containers of its own on any free ports:
 //
@@ -80,6 +84,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 		)
 		terminateAfterSuite(timebridge)
 		Expect(err).NotTo(HaveOccurred())
+		instances = append(instances, timebridge)
 	}
 }, NodeTimeout(10*time.Minute))
 

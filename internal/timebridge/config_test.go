@@ -1,6 +1,8 @@
 package timebridge
 
 import (
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/pflag"
@@ -49,4 +51,19 @@ var _ = Describe("Config", func() {
 			Expect(after).NotTo(Equal(before))
 		})
 	}
+	It("refuses claims that expire at once", func() {
+		Expect(flags.Set("backend", BackendMongoDB)).To(Succeed())
+		Expect(flags.Set("mongodb-claim-ttl-seconds", "0")).To(Succeed())
+
+		Expect(new(Config).Load(flags)).To(MatchError(ContainSubstring("claim TTL")))
+	})
+
+	It("has the claim TTL of the backend in use", func() {
+		config := Config{Couchbase: CouchbaseConfig{ClaimTTLSeconds: 40}, MongoDB: MongoDBConfig{ClaimTTLSeconds: 50}}
+
+		config.Backend = BackendCouchbase
+		Expect(config.ClaimTTL()).To(Equal(40 * time.Second))
+		config.Backend = BackendMongoDB
+		Expect(config.ClaimTTL()).To(Equal(50 * time.Second))
+	})
 })

@@ -108,6 +108,18 @@ var _ = Describe("Timebridge", func() {
 		Expect(*arrivals[0].message.TopicPartition.Topic).To(Equal(errorTopic))
 	})
 
+	It("sends a message for a topic that can't exist to the error topic", func() {
+		produce("lost",
+			kafka.Header{Key: timebridge.HeaderTimebridgeWhen, Value: []byte(time.Now().UTC().Format(time.RFC3339))},
+			kafka.Header{Key: timebridge.HeaderTimebridgeWhere, Value: []byte("not a topic!")},
+		)
+
+		Eventually(poll).WithTimeout(60 * time.Second).Should(HaveExactElements("lost"))
+
+		Expect(*arrivals[0].message.TopicPartition.Topic).To(Equal(errorTopic))
+		Expect(arrivals[0].message.Headers).To(ContainElement(HaveField("Key", timebridge.HeaderTimebridgeError)))
+	})
+
 	// With SCALE=2, two instances race for the same messages.
 	DescribeTable("delivers each message exactly once",
 		func(count int) {
@@ -125,5 +137,34 @@ var _ = Describe("Timebridge", func() {
 		},
 		Entry("a few", 5),
 		Entry("a load", 100),
+	)
+	// It is killed, not stopped, with messages stored, being delivered and
+	// still in Kafka. One of the two also is the one Kafka gives the messages.
+	DescribeTable("delivers every message though an instance dies",
+		func(ctx SpecContext, instance int) {
+			if len(instances) < 2 {
+				Skip("needs SCALE=2")
+			}
+			names := make([]string, 200)
+			for i := range names {
+				names[i] = strconv.Itoa(i)
+			}
+			when := time.Now().Add(5 * time.Second)
+			for _, name := range names[:100] {
+				schedule(name, when)
+			}
+			time.Sleep(time.Until(when))
+
+			Expect(instances[instance].Stop(ctx, new(time.Duration(0)))).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) error { return instances[instance].Start(ctx) })
+			for _, name := range names[100:] {
+				schedule(name, time.Now())
+			}
+
+			// Kafka takes 45 seconds to notice, and a claim lasts 30.
+			Eventually(poll).WithTimeout(2 * time.Minute).WithPolling(time.Millisecond).Should(ContainElements(names))
+		},
+		Entry("the first", 0),
+		Entry("the second", 1),
 	)
 })

@@ -11,6 +11,7 @@ A lightweight, production-ready daemon for scheduling delayed Kafka message deli
 - [How It Works](#how-it-works)
   - [Process Flow](#process-flow)
   - [Message Headers](#message-headers)
+  - [Delivery Guarantees and Failures](#delivery-guarantees-and-failures)
 - [Storage Backends](#storage-backends)
 - [Configuration](#configuration)
   - [Core Settings](#core-settings)
@@ -33,9 +34,9 @@ Kafka Timebridge enables sophisticated delayed message scheduling in Kafka envir
 
 **Key Features:**
 - ⏰ Schedule message delivery from minutes to months in advance
-- 🛡️ **Highly durable** - with persistent backends like Couchbase and retry policies, messages won't be lost
+- 🛡️ **Highly durable** - with a persistent backend, a message leaves Kafka only once it is stored, and the backend only once it is delivered
 - 🗄️ Multiple storage backends: in-memory (default), Couchbase, and MongoDB
-- 🔀 **Horizontally scalable** - run multiple timebridge instances concurrently; atomic batch claiming prevents duplicate delivery
+- 🔀 **Horizontally scalable** - run multiple timebridge instances concurrently; atomic batch claiming keeps them from delivering the same message
 - 🔧 Simple header-based scheduling interface
 - ⚙️ **Flexible configuration** via environment variables and CLI flags
 - 🔒 SASL authentication support for secure Kafka clusters
@@ -141,7 +142,7 @@ graph TB
     TimebridgeTopic -->|Consume scheduled messages| Daemon
     Daemon -->|Store until delivery time| Backend
     Backend -->|Read ready messages| Daemon
-    Daemon -.->|"Backend write fails<br/>(with error metadata)"| ErrorTopic
+    Daemon -.->|"Can't be scheduled or delivered<br/>(with error metadata)"| ErrorTopic
     
     Daemon -->|"Retry failed order<br/>(scheduled time reached)"| OrdersTopic
     Daemon -->|"Send renewal reminder<br/>(7 days before expiry)"| NotificationsTopic
@@ -150,7 +151,7 @@ graph TB
     OrdersTopic -->|Process retried message| RetryConsumer
     NotificationsTopic -->|Send subscription alert| NotificationConsumer
     EmailsTopic -->|Send welcome email| EmailConsumer
-    ErrorTopic -.->|"Reprocess when backend healthy"| ErrorRecoveryTool
+    ErrorTopic -.->|"Reprocess once fixed"| ErrorRecoveryTool
     ErrorRecoveryTool -.->|"Resubmit to timebridge topic"| TimebridgeTopic
     
     style FailedConsumer fill:#ffebee
@@ -178,7 +179,7 @@ graph TB
 2. **Store**: Timebridge daemon stores the message in configured backend until delivery time
 
 3. **Deliver**: At specified time, message is sent to destination topic
-4. **Error Handling**: If backend write fails after retries, optionally send to error topic
+4. **Error Handling**: A message that can't be scheduled or delivered goes to the error topic, if there is one (see [Delivery Guarantees and Failures](#delivery-guarantees-and-failures))
 
 ### Message Headers
 
@@ -193,7 +194,24 @@ graph TB
 
 | Header | Description | Example |
 |--------|-------------|---------|
-| `X-Timebridge-Error` | Error message from backend | `connection refused` |
+| `X-Timebridge-Error` | Why the message is there | `X-Timebridge-When header is missing` |
+
+The message keeps its other headers, `X-Timebridge-When` and `X-Timebridge-Where` included, so it can be sent to the timebridge topic again.
+
+### Delivery Guarantees and Failures
+
+With a persistent backend, delivery is **at least once**: a message isn't lost, but a crash or an outage at the wrong moment can deliver it twice. Consumers should tolerate that.
+
+| Failure | What happens |
+|---------|--------------|
+| Missing or invalid headers, or a message too large for the backend | It goes to the error topic. Without one, it is logged and skipped |
+| Destination topic doesn't exist, or doesn't take a message that large | It goes to the error topic. Without one, it stays in the backend and is retried |
+| Backend or error topic down while receiving | Retried for 4 minutes, then the daemon exits with an error. The message stays in Kafka for the next start, so run the daemon under something that restarts it |
+| Backend down while delivering | Retried until it is back, at most about 45 seconds apart |
+| Kafka down while delivering | The daemon gives up on a send after two thirds of the claim TTL, before another instance may claim the message, and tries again later |
+| An instance dies | Another delivers its messages once their claims expire, and receives in its place once Kafka notices (45 seconds) |
+
+Set `KAFKA_ERROR_TOPIC` in production.
 
 ## Storage Backends
 
@@ -205,7 +223,7 @@ Timebridge supports three storage backends for different use cases:
 
 ### Running Multiple Instances
 
-With a persistent backend (`couchbase` or `mongodb`), you can run multiple timebridge daemons against the same storage for high availability and increased throughput. Each instance uses atomic batch claiming — messages are locked with a `claimed_until` timestamp before processing, so no two instances deliver the same message.
+With a persistent backend (`couchbase` or `mongodb`), you can run multiple timebridge daemons against the same storage for high availability and increased throughput. Each instance uses atomic batch claiming — messages are locked with a `claimed_until` timestamp before processing, so two instances don't deliver the same message while the claim lasts. Claims compare the instances' clocks: keep them in sync (NTP).
 
 ```bash
 # Example: scale to 2 instances with Docker Compose
@@ -232,7 +250,7 @@ Configure via environment variables or CLI flags. CLI flags override environment
 |---------------------|----------|---------|-------------|
 | `KAFKA_BROKERS` | `--kafka-brokers` | `localhost:9092` | Kafka broker addresses (comma-separated) |
 | `KAFKA_TOPIC` | `--kafka-topic` | `timebridge` | Topic to listen for scheduled messages |
-| `KAFKA_ERROR_TOPIC` | `--kafka-error-topic` | | Error topic for failed messages (optional) |
+| `KAFKA_ERROR_TOPIC` | `--kafka-error-topic` | | Error topic for messages that can't be scheduled or delivered (optional, recommended) |
 | `KAFKA_GROUP_ID` | `--kafka-group-id` | `timebridge` | Consumer group ID |
 | `KAFKA_USERNAME` | `--kafka-username` | | SASL username (optional) |
 | `KAFKA_PASSWORD` | `--kafka-password` | | SASL password (optional) |

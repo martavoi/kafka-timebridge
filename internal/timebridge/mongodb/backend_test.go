@@ -47,6 +47,7 @@ var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, fu
 
 	backendtest.Stores(time.Millisecond, func(ctx context.Context) timebridge.Backend { return connect(ctx, 30) })
 	backendtest.Claims(connect)
+	backendtest.Refuses(17<<20, func(ctx context.Context) timebridge.Backend { return connect(ctx, 30) })
 })
 
 var _ = Describe("Connect", func() {

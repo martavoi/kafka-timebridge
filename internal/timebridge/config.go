@@ -3,6 +3,7 @@ package timebridge
 import (
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -91,7 +92,25 @@ func (c *Config) Load(flags *pflag.FlagSet) error {
 			return fmt.Errorf("bind env %s: %w", s.env, err)
 		}
 	}
-	return v.Unmarshal(c)
+	if err := v.Unmarshal(c); err != nil {
+		return err
+	}
+	if c.ClaimTTL() <= 0 {
+		return fmt.Errorf("claim TTL of the %s backend has to be positive", c.Backend)
+	}
+	return nil
+}
+
+// ClaimTTL is how long a message that is being delivered stays claimed.
+func (c *Config) ClaimTTL() time.Duration {
+	switch c.Backend {
+	case BackendCouchbase:
+		return time.Duration(c.Couchbase.ClaimTTLSeconds) * time.Second
+	case BackendMongoDB:
+		return time.Duration(c.MongoDB.ClaimTTLSeconds) * time.Second
+	default:
+		return 30 * time.Second
+	}
 }
 
 // SecretString masks password/sensitive values in logs

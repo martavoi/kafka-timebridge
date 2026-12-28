@@ -57,6 +57,10 @@ func Stores(precision time.Duration, connect func(context.Context) timebridge.Ba
 		claim(ctx, backend, keys...)
 	})
 
+	It("ignores the deletion of a message it doesn't have", func(ctx SpecContext) {
+		Expect(backend.Delete(ctx, "unknown")).To(Succeed())
+	})
+
 	It("holds back a message that isn't due", func(ctx SpecContext) {
 		stored := write(ctx, backend, due(-2*time.Hour))
 
@@ -95,6 +99,19 @@ func Stores(precision time.Duration, connect func(context.Context) timebridge.Ba
 		Entry("an offset", time.Date(2024, 12, 25, 10, 0, 0, 0, time.FixedZone("", -5*60*60))),
 		Entry("with nanoseconds", time.Date(2024, 12, 25, 10, 0, 0, 123456789, time.UTC)),
 	)
+}
+
+// Refuses specifies that a message above the backend's size limit isn't worth
+// a retry.
+func Refuses(size int, connect func(context.Context) timebridge.Backend) {
+	It("refuses a message it can never save", func(ctx SpecContext) {
+		message := due(time.Hour)
+		message.Value = make([]byte, size)
+
+		_, err := connect(ctx).Write(ctx, message)
+
+		Expect(err).To(MatchError(timebridge.ErrRefused))
+	})
 }
 
 // Claims specifies how instances that share a backend split its messages.
