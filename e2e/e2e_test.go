@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
@@ -11,19 +12,12 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// arrival is a message of the spec's own, and when it came.
-type arrival struct {
-	key     string
-	at      time.Time
-	message *kafka.Message
-}
-
 var _ = Describe("Timebridge", func() {
 	var (
 		run      string // starts the key of each message of the spec
 		producer *kafka.Producer
 		consumer *kafka.Consumer
-		arrivals []arrival
+		arrivals []*kafka.Message
 	)
 
 	BeforeEach(func() {
@@ -67,13 +61,13 @@ var _ = Describe("Timebridge", func() {
 	// poll takes what has come, and gives the names of all arrivals so far.
 	poll := func() []string {
 		if m, ok := consumer.Poll(200).(*kafka.Message); ok && m.TopicPartition.Error == nil {
-			if key := string(m.Key); len(key) > len(run) && key[:len(run)] == run {
-				arrivals = append(arrivals, arrival{key[len(run):], time.Now(), m})
+			if strings.HasPrefix(string(m.Key), run) {
+				arrivals = append(arrivals, m)
 			}
 		}
 		names := make([]string, len(arrivals))
-		for i, a := range arrivals {
-			names[i] = a.key
+		for i, m := range arrivals {
+			names[i] = strings.TrimPrefix(string(m.Key), run)
 		}
 		return names
 	}
@@ -84,8 +78,9 @@ var _ = Describe("Timebridge", func() {
 
 		Eventually(poll).WithTimeout(30 * time.Second).Should(HaveExactElements("scheduled"))
 
-		Expect(arrivals[0].at).To(BeTemporally(">=", when))
-		message := arrivals[0].message
+		message := arrivals[0]
+		// By the daemon's clock: Docker's may differ from the one here.
+		Expect(message.Timestamp).To(BeTemporally(">=", when))
 		Expect(*message.TopicPartition.Topic).To(Equal(destTopic))
 		Expect(string(message.Value)).To(Equal("scheduled"))
 		Expect(message.Headers).To(BeEmpty())
@@ -105,7 +100,7 @@ var _ = Describe("Timebridge", func() {
 
 		Eventually(poll).WithTimeout(20 * time.Second).Should(HaveExactElements("invalid"))
 
-		Expect(*arrivals[0].message.TopicPartition.Topic).To(Equal(errorTopic))
+		Expect(*arrivals[0].TopicPartition.Topic).To(Equal(errorTopic))
 	})
 
 	It("sends a message for a topic that can't exist to the error topic", func() {
@@ -116,8 +111,8 @@ var _ = Describe("Timebridge", func() {
 
 		Eventually(poll).WithTimeout(60 * time.Second).Should(HaveExactElements("lost"))
 
-		Expect(*arrivals[0].message.TopicPartition.Topic).To(Equal(errorTopic))
-		Expect(arrivals[0].message.Headers).To(ContainElement(HaveField("Key", timebridge.HeaderTimebridgeError)))
+		Expect(*arrivals[0].TopicPartition.Topic).To(Equal(errorTopic))
+		Expect(arrivals[0].Headers).To(ContainElement(HaveField("Key", timebridge.HeaderTimebridgeError)))
 	})
 
 	// With SCALE=2, two instances race for the same messages.

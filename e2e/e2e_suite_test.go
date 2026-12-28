@@ -136,6 +136,7 @@ func startBackend(ctx context.Context, stack *testcontainers.DockerNetwork, back
 			"COUCHBASE_SCOPE":             "_default",
 			"COUCHBASE_COLLECTION":        "_default",
 			"COUCHBASE_QUERY_TIMEOUT":     "10",
+			"COUCHBASE_INDEX_TIMEOUT":     "60", // a new server takes a while
 		}
 	default:
 		return map[string]string{"BACKEND": backend}
