@@ -5,7 +5,7 @@
 
 # confluent-kafka-go needs CGO.
 build:
-	CGO_ENABLED=1 go build -o bin/kafka-timebridge ./cmd
+	CGO_ENABLED=1 go build -o bin/kafka-timebridge ./cmd/kafka-timebridge
 
 # go.mod and go.sum list exactly what the code imports (-diff fails if
 # `go mod tidy` would change them), then every linter in .golangci.yml.

@@ -3,10 +3,10 @@ package mongodb
 import (
 	"context"
 	"errors"
-	"kafka-timebridge/timebridge"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

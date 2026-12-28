@@ -4,10 +4,10 @@ package backendtest
 
 import (
 	"context"
-	"kafka-timebridge/timebridge"
 	"slices"
 	"time"
 
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

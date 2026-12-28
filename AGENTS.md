@@ -10,11 +10,11 @@ A Go daemon that consumes messages from a Kafka “timebridge” topic (with `X-
 
 | Path | Role |
 |------|------|
-| [`cmd/main.go`](cmd/main.go) | CLI entrypoint (Cobra), wiring, flags |
-| [`timebridge/`](timebridge/) | Config, scheduler, acceptor, shared [`Backend`](timebridge/backend.go) interface |
-| [`timebridge/memory/`](timebridge/memory/) | In-memory backend |
-| [`timebridge/couchbase/`](timebridge/couchbase/) | Couchbase backend |
-| [`timebridge/mongodb/`](timebridge/mongodb/) | MongoDB backend |
+| [`cmd/kafka-timebridge/main.go`](cmd/kafka-timebridge/main.go) | CLI entrypoint (Cobra), wiring, flags |
+| [`internal/timebridge/`](internal/timebridge/) | Config, scheduler, acceptor, shared [`Backend`](internal/timebridge/backend.go) interface |
+| [`internal/timebridge/memory/`](internal/timebridge/memory/) | In-memory backend |
+| [`internal/timebridge/couchbase/`](internal/timebridge/couchbase/) | Couchbase backend |
+| [`internal/timebridge/mongodb/`](internal/timebridge/mongodb/) | MongoDB backend |
 
 ## Stack and constraints
 
@@ -42,7 +42,7 @@ A pushed `vX.Y.Z` tag releases ([`.goreleaser.yaml`](.goreleaser.yaml), [CONTRIB
 
 - The acceptor stores a message's Kafka offset only after the backend has the message (`enable.auto.offset.store` is off): keep that order, or a crash loses messages.
 - Prefer small, task-focused diffs; follow naming and patterns in surrounding code.
-- A new setting is a field and a row in `settings` in [`timebridge/config.go`](timebridge/config.go), and its flag in [`cmd/main.go`](cmd/main.go). Flags override env.
-- A new storage backend should implement [`timebridge.Backend`](timebridge/backend.go) in a package under `timebridge/<backend>/`, whose suite runs the shared specs in [`timebridge/backendtest`](timebridge/backendtest/).
+- A new setting is a field and a row in `settings` in [`internal/timebridge/config.go`](internal/timebridge/config.go), and its flag in [`cmd/kafka-timebridge/main.go`](cmd/kafka-timebridge/main.go). Flags override env.
+- A new storage backend should implement [`timebridge.Backend`](internal/timebridge/backend.go) in a package under `internal/timebridge/<backend>/`, whose suite runs the shared specs in [`internal/timebridge/backendtest`](internal/timebridge/backendtest/).
 - Tests are [Ginkgo](https://onsi.github.io/ginkgo/) specs with Gomega assertions. A bug fix comes with a spec that fails without it. Specs that need a database are labelled `integration`. `foo_test.go` holds the specs of `foo.go`; `<package>_suite_test.go` starts the suite and holds what its specs share.
 - Linter config: [`.golangci.yml`](.golangci.yml).

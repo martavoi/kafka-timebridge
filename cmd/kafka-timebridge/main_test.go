@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"errors"
-	"kafka-timebridge/timebridge"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

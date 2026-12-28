@@ -2,12 +2,12 @@ package memory
 
 import (
 	"context"
-	"kafka-timebridge/timebridge"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
 )
 
 // Backend implements an in-memory storage backend for timebridge messages

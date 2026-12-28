@@ -2,12 +2,12 @@ package memory_test
 
 import (
 	"context"
-	"kafka-timebridge/timebridge"
-	"kafka-timebridge/timebridge/backendtest"
-	"kafka-timebridge/timebridge/memory"
 	"sync"
 	"time"
 
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge/backendtest"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge/memory"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

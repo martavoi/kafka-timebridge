@@ -4,7 +4,8 @@
 *.dll
 *.so
 *.dylib
-kafka-timebridge
+/bin/
+/kafka-timebridge
 
 # Test binary, built with `go test -c`
 *.test
@@ -25,7 +26,6 @@ dist/
 .env.*.local
 
 # IDE files
-.vscode/
 .idea/
 *.swp
 *.swo

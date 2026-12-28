@@ -6,7 +6,7 @@
             "type": "go",
             "request": "launch",
             "mode": "auto",
-            "program": "${workspaceFolder}/cmd",
+            "program": "${workspaceFolder}/cmd/kafka-timebridge",
             "envFile": "${workspaceFolder}/.env",
             "console": "integratedTerminal"
         }

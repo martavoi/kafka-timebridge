@@ -19,7 +19,7 @@ COPY . .
 # Accept version as build argument
 ARG VERSION=dev
 
-RUN go build -tags musl -ldflags "-s -w -X main.version=${VERSION}" -o kafka-timebridge ./cmd
+RUN go build -tags musl -ldflags "-s -w -X main.version=${VERSION}" -o kafka-timebridge ./cmd/kafka-timebridge
 
 # What both images run on
 FROM alpine:3.25 AS runtime

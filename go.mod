@@ -1,4 +1,4 @@
-module kafka-timebridge
+module github.com/martavoi/kafka-timebridge
 
 go 1.26.10
 

@@ -1,12 +1,12 @@
 package e2e_test
 
 import (
-	"kafka-timebridge/timebridge"
 	"strconv"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/google/uuid"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

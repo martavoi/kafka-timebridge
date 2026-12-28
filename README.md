@@ -353,10 +353,10 @@ git clone https://github.com/martavoi/kafka-timebridge.git
 cd kafka-timebridge
 
 # Build (requires Go 1.26+ and CGO enabled)
-CGO_ENABLED=1 go build -o kafka-timebridge ./cmd
+make build    # bin/kafka-timebridge
 
 # Run
-./kafka-timebridge
+./bin/kafka-timebridge
 ```
 
 ### Commands

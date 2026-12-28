@@ -91,7 +91,7 @@ linters:
       - std-error-handling
     rules:
       # Ginkgo specs dot-import Ginkgo and Gomega, as their DSL is written to be read.
-      - path: _test\.go|timebridge/backendtest/
+      - path: _test\.go|internal/timebridge/backendtest/
         linters: [revive, staticcheck]
         text: "dot.imports"
 

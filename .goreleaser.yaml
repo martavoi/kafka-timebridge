@@ -10,7 +10,7 @@ project_name: kafka-timebridge
 # (musl), so they run on any Linux, the Alpine image included.
 builds:
   - id: kafka-timebridge
-    main: ./cmd
+    main: ./cmd/kafka-timebridge
     binary: "kafka-timebridge-{{ .Os }}-{{ .Arch }}"
     env:
       - CGO_ENABLED=1

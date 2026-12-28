@@ -13,7 +13,7 @@ make test
 It runs the Ginkgo specs with the race detector, in parallel and in random order. One package, or the specs whose name matches:
 
 ```sh
-CGO_ENABLED=1 go tool ginkgo --race --label-filter='!integration' --focus='oldest first' ./timebridge/memory
+CGO_ENABLED=1 go tool ginkgo --race --label-filter='!integration' --focus='oldest first' ./internal/timebridge/memory
 ```
 
 A failure in random order prints its seed: repeat it with `--seed`.
@@ -25,5 +25,5 @@ make lint build
 ```
 
 ## Notes
-- The specs labelled `integration` (Couchbase, MongoDB) need a live instance on localhost: `go tool ginkgo --label-filter=integration ./timebridge/mongodb`.
+- The specs labelled `integration` (Couchbase, MongoDB) need a live instance on localhost: `go tool ginkgo --label-filter=integration ./internal/timebridge/mongodb`.
 - The e2e specs live in `./e2e/`: use the `/e2e` skill.

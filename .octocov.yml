@@ -7,8 +7,8 @@ coverage:
   # the command's wiring, and the backends that need a database.
   exclude:
     - "cmd/**"
-    - "timebridge/couchbase/**"
-    - "timebridge/mongodb/**"
+    - "internal/timebridge/couchbase/**"
+    - "internal/timebridge/mongodb/**"
   # New code is tested; old code isn't held to it until it changes.
   acceptable: patch >= 80%
 summary:

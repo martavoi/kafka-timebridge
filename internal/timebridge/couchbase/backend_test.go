@@ -2,11 +2,11 @@ package couchbase_test
 
 import (
 	"context"
-	"kafka-timebridge/timebridge"
-	"kafka-timebridge/timebridge/backendtest"
-	"kafka-timebridge/timebridge/couchbase"
 	"time"
 
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge/backendtest"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge/couchbase"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

@@ -4,10 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"kafka-timebridge/timebridge"
-	"kafka-timebridge/timebridge/couchbase"
-	"kafka-timebridge/timebridge/memory"
-	"kafka-timebridge/timebridge/mongodb"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -15,6 +11,10 @@ import (
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge/couchbase"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge/memory"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge/mongodb"
 	"github.com/spf13/cobra"
 )
 

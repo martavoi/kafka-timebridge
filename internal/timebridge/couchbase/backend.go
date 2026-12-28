@@ -3,12 +3,12 @@ package couchbase
 import (
 	"context"
 	"fmt"
-	"kafka-timebridge/timebridge"
 	"sort"
 	"time"
 
 	"github.com/couchbase/gocb/v2"
 	"github.com/google/uuid"
+	"github.com/martavoi/kafka-timebridge/internal/timebridge"
 )
 
 type MessageHeader struct {
