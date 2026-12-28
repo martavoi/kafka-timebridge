@@ -7,15 +7,15 @@ allowed-tools: Bash
 Run the kafka-timebridge short test suite (no external dependencies required):
 
 ```sh
-go test -short ./...
+make test
 ```
 
-`-short` skips all integration tests (Couchbase, MongoDB) and e2e tests that require a live broker.
+It runs with the race detector. `-short` skips all integration tests (Couchbase, MongoDB) and e2e tests that require a live broker.
 
-After making code changes, also verify the build:
+After making code changes, also lint and build:
 
 ```sh
-CGO_ENABLED=1 go build -o /dev/null ./cmd
+make lint build
 ```
 
 ## Notes

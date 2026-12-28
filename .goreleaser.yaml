@@ -1,0 +1,74 @@
+# Releases (CONTRIBUTING.md, Releasing): a pushed tag vX.Y.Z runs
+# .github/workflows/release.yml, which runs GoReleaser: the binaries, the
+# image built from them (Dockerfile, target release) and the GitHub Release.
+# CI builds a snapshot of the same on every change.
+version: 2
+project_name: kafka-timebridge
+
+# confluent-kafka-go links the librdkafka it bundles, so the build needs CGO
+# and a C compiler per target: Zig is one for both. The binaries are static
+# (musl), so they run on any Linux, the Alpine image included.
+builds:
+  - id: kafka-timebridge
+    main: ./cmd
+    binary: "kafka-timebridge-{{ .Os }}-{{ .Arch }}"
+    env:
+      - CGO_ENABLED=1
+      - >-
+        CC=zig cc -target {{ if eq .Arch "arm64" }}aarch64{{ else }}x86_64{{ end }}-linux-musl
+      - >-
+        CXX=zig c++ -target {{ if eq .Arch "arm64" }}aarch64{{ else }}x86_64{{ end }}-linux-musl
+    flags: [-trimpath, -tags=musl]
+    ldflags: ["-s -w -linkmode external -extldflags -static -X main.version=v{{ .Version }}"]
+    goos: [linux]
+    goarch: [amd64, arm64]
+
+# No version in the name: releases/latest/download/<name> stays a stable link.
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
+    files: [LICENSE]
+
+# One multi-arch image a release, tagged vX.Y.Z. latest moves only to the
+# highest release: LATEST_TAG comes from release.yml.
+dockers_v2:
+  - dockerfile: Dockerfile
+    flags: ["--target=release"]
+    images: ["ghcr.io/martavoi/kafka-timebridge"]
+    platforms: [linux/amd64, linux/arm64]
+    tags:
+      - "v{{ .Version }}"
+      - '{{ if eq .Tag (envOrDefault "LATEST_TAG" "") }}latest{{ end }}'
+    labels:
+      org.opencontainers.image.version: "v{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .Date }}"
+
+checksum:
+  name_template: checksums.txt
+
+# What each archive contains (syft must be on the runner).
+sboms:
+  - artifacts: archive
+
+# Notes in the GitHub Release only; no changelog file is kept.
+changelog:
+  use: github
+  sort: asc
+
+# A tag such as v1.13.0-rc.1 is a prerelease on GitHub. Latest is the highest
+# release, so a patch to an older line is not.
+release:
+  prerelease: auto
+  make_latest: '{{ eq .Tag (envOrDefault "LATEST_TAG" .Tag) }}'
+  footer: |
+    ## Docker
+
+    ```sh
+    docker pull ghcr.io/martavoi/kafka-timebridge:v{{ .Version }}
+    ```
+
+    Platforms: `linux/amd64`, `linux/arm64`.
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev"

@@ -15,8 +15,6 @@ kafka-timebridge
 # Go workspace file
 go.work
 
-# Dependency directories
-node_modules/
 
 # Distribution directory
 dist/

@@ -42,7 +42,7 @@ Kafka Timebridge enables sophisticated delayed message scheduling in Kafka envir
 - 🐳 **Production-ready Docker images** - Alpine-based (~15MB), secure, and cloud-native optimized
 - 🔄 Graceful shutdown and error handling
 - 📨 **Optional error topic** - Failed messages can be sent to a dedicated error topic for later reprocessing
-- ✅ **Automated e2e testing** - End-to-end tests run on every release, verifying the full scheduling lifecycle against a real Kafka broker
+- ✅ **Automated e2e testing** - End-to-end tests run on every change and release, verifying the full scheduling lifecycle against a real Kafka broker
 
 **Use Cases:**
 - **Message retry policies** - Schedule failed messages for retry in an hour (e.g., consumer failures)
@@ -339,7 +339,7 @@ For custom deployments without Docker, you can use pre-compiled binaries or buil
 
 ### 📦 Binary Releases
 
-Pre-compiled binaries are available for Linux AMD64:
+Pre-compiled static binaries are available for Linux, AMD64 and ARM64:
 
 1. **Download** from [GitHub Releases](https://github.com/martavoi/kafka-timebridge/releases)
 2. **Extract**: `tar -xzf kafka-timebridge-linux-amd64.tar.gz`
@@ -462,8 +462,6 @@ Flags:
 Use "kafka-timebridge [command] --help" for more information about a command.
 ```
 
-## Dependency updates (maintainers)
+## Contributing
 
-[Dependabot version updates](.github/dependabot.yml) run on a **weekly** schedule (Go modules, npm tooling, GitHub Actions, Docker).
-
-On GitHub, turn on **Dependabot alerts** and **Dependabot security updates** under **Settings → Code security and analysis** so vulnerability fixes can open PRs outside that weekly cadence.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the checks, the e2e tests, dependency updates and how to cut a release.

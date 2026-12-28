@@ -1,29 +1,28 @@
-# Build stage
-FROM golang:1.26.4-alpine3.23 AS builder
+# Two images from one runtime: `release` takes the binaries GoReleaser built
+# (.goreleaser.yaml), and the default target builds from source, for
+# docker compose on a developer's machine.
 
-# Install build dependencies (librdkafka is compiled from source bundled in the module)
+# Build stage
+FROM golang:1.26.12-alpine3.25 AS builder
+
+# Install build dependencies (confluent-kafka-go links its bundled librdkafka)
 RUN apk add --no-progress --no-cache gcc musl-dev
 
-# Set working directory
 WORKDIR /app
 
-# Copy go mod files
-COPY go.mod go.sum ./
-
 # Download dependencies
+COPY go.mod go.sum ./
 RUN go mod download
 
-# Copy source code
 COPY . .
 
 # Accept version as build argument
 ARG VERSION=dev
 
-# Build the application
 RUN go build -tags musl -ldflags "-s -w -X main.version=${VERSION}" -o kafka-timebridge ./cmd
 
-# Final stage
-FROM alpine:3.24
+# What both images run on
+FROM alpine:3.25 AS runtime
 
 LABEL org.opencontainers.image.source="https://github.com/martavoi/kafka-timebridge"
 LABEL org.opencontainers.image.description="Kafka Timebridge — daemon for delayed Kafka delivery: consumes a scheduling topic, persists messages, and produces to destination topics at the configured time (memory, Couchbase, or MongoDB)"
@@ -37,14 +36,14 @@ RUN apk --no-cache add \
 RUN addgroup -g 1001 timebridge && \
     adduser -D -s /bin/sh -u 1001 -G timebridge timebridge
 
-# Set working directory
 WORKDIR /app
-
-# Copy binary from builder stage
-COPY --from=builder --chown=timebridge:timebridge /app/kafka-timebridge .
-
-# Switch to non-root user
 USER timebridge
-
-# Run the application
 ENTRYPOINT ["./kafka-timebridge"]
+
+# GoReleaser's build context holds a binary per platform, in <os>/<arch>/
+FROM runtime AS release
+ARG TARGETPLATFORM TARGETARCH
+COPY --chown=timebridge:timebridge $TARGETPLATFORM/kafka-timebridge-linux-$TARGETARCH ./kafka-timebridge
+
+FROM runtime
+COPY --from=builder --chown=timebridge:timebridge /app/kafka-timebridge .

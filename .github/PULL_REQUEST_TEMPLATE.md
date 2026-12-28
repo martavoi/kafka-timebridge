@@ -4,6 +4,6 @@
 
 ## Checklist
 
-- [ ] Commits follow [Conventional Commits](../CONTRIBUTING.md) format
-- [ ] Tests pass locally (`go test -short ./...`)
-- [ ] Breaking changes are documented in the commit footer (`BREAKING CHANGE: ...`)
+- [ ] `make lint test` passes
+- [ ] `make e2e` passes, if this touches message handling, a backend or the image
+- [ ] Breaking changes are called out in the description

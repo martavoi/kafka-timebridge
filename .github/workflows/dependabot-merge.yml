@@ -1,0 +1,41 @@
+# A Dependabot pull request merges by itself once the required checks pass,
+# e2e on every backend among them: this turns on auto-merge and approves it.
+# The repository allows auto-merge, and Actions to approve pull requests.
+# Updates of actions stay by hand: GITHUB_TOKEN may not change workflow files.
+#
+# A merge by GITHUB_TOKEN starts no workflow on main: ci ran on the pull
+# request, and a release runs it again on the tagged commit.
+name: dependabot-merge
+
+# Not reopened: Dependabot reopens a pull request when a person asks it to,
+# with what people have pushed to it.
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions: {}
+
+jobs:
+  merge:
+    # The sender is who opened or pushed: what a person pushes to Dependabot's
+    # branch isn't approved here.
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && github.event.sender.login == 'dependabot[bot]' && !startsWith(github.head_ref, 'dependabot/github_actions/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # The merge.
+      contents: write
+      # The approval, and turning auto-merge on.
+      pull-requests: write
+    steps:
+      # Only the commit of this run: a rerun fails here if the branch has moved.
+      - run: gh pr merge --auto --squash --match-head-commit "$SHA" "$PR"
+        env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ github.token }}
+      # Last, so a pull request is approved only once auto-merge is on.
+      - run: gh pr review --approve "$PR"
+        env:
+          PR: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ github.token }}

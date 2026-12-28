@@ -1,434 +1,74 @@
-name: Release
+# A pushed tag vX.Y.Z publishes that release by GoReleaser (.goreleaser.yaml):
+# binaries, multi-arch image and GitHub Release.
+name: release
 
 on:
   push:
-    branches:
-      - main
+    tags: ["v*"]
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-  packages: write
+# Each job asks for what it needs, no more.
+permissions: {}
 
 jobs:
+  # Nothing ships that ci, e2e included, hasn't passed on. Run here rather than
+  # looked up: a pull request merged by Actions starts no run on main.
+  ci:
+    permissions:
+      contents: read
+    # Not the newer $/ form: actionlint doesn't accept it yet, and a whole
+    # workflow called this way never reads the runner's files.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
 
-  # ---------------------------------------------------------------------------
-  # Job 1: test
-  # ---------------------------------------------------------------------------
-  test:
+  release:
+    needs: [ci]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
+    permissions:
+      # The GitHub Release.
+      contents: write
+      # The image, on ghcr.io.
+      packages: write
+      # The provenance attestation.
+      id-token: write
+      attestations: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.26'
-          cache: true
-
-      - name: Run tests
-        run: go test -short ./...
-
-  # ---------------------------------------------------------------------------
-  # Job 2: e2e — full message lifecycle test (produce → store → schedule → deliver)
-  # Runs against all three backends (memory, mongodb, couchbase) via matrix.
-  # Runs only on main; heavier than PR checks but gates all releases.
-  # ---------------------------------------------------------------------------
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - backend: memory
-            scale: 1
-          - backend: mongodb
-            scale: 2
-          - backend: couchbase
-            scale: 2
-    env:
-      E2E_BROKER: localhost:9092
-      E2E_INPUT_TOPIC: timebridge
-      E2E_DEST_TOPIC: e2e-destination
-      E2E_ERROR_TOPIC: e2e-error
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26'
-          cache: true
-
-      - name: Start broker
-        run: docker compose up -d --wait broker
-
-      - name: Start MongoDB
-        if: matrix.backend == 'mongodb'
-        run: docker compose up -d mongodb
-
-      - name: Start and initialize Couchbase
-        if: matrix.backend == 'couchbase'
-        run: |
-          docker compose up -d couchbase
-
-          # Wait for couchbase-cli to be able to reach the node (up to 90s)
-          for i in $(seq 1 90); do
-            docker compose exec couchbase \
-              /opt/couchbase/bin/couchbase-cli server-info \
-                -c localhost -u Administrator -p password \
-              > /dev/null 2>&1 && break
-            sleep 1
-          done
-
-          # Initialize single-node cluster
-          docker compose exec couchbase \
-            /opt/couchbase/bin/couchbase-cli cluster-init \
-              -c localhost \
-              --cluster-username timebridge \
-              --cluster-password 123456 \
-              --services data,index,query \
-              --cluster-ramsize 512 \
-              --cluster-index-ramsize 256
-
-          # Create bucket
-          docker compose exec couchbase \
-            /opt/couchbase/bin/couchbase-cli bucket-create \
-              -c localhost -u timebridge -p 123456 \
-              --bucket timebridge \
-              --bucket-type couchbase \
-              --bucket-ramsize 256 \
-              --wait
-
-          # Create scope and collection
-          docker compose exec couchbase \
-            /opt/couchbase/bin/couchbase-cli collection-manage \
-              -c localhost -u timebridge -p 123456 \
-              --bucket timebridge \
-              --create-scope timebridge
-
-          docker compose exec couchbase \
-            /opt/couchbase/bin/couchbase-cli collection-manage \
-              -c localhost -u timebridge -p 123456 \
-              --bucket timebridge \
-              --create-collection timebridge.messages
-
-          # Allow index service to be ready for queries
-          sleep 5
-
-      - name: Create topics
-        run: |
-          docker compose exec broker /opt/kafka/bin/kafka-topics.sh \
-            --bootstrap-server localhost:9092 --create --if-not-exists \
-            --topic $E2E_INPUT_TOPIC --partitions 1 --replication-factor 1
-          docker compose exec broker /opt/kafka/bin/kafka-topics.sh \
-            --bootstrap-server localhost:9092 --create --if-not-exists \
-            --topic $E2E_DEST_TOPIC --partitions 1 --replication-factor 1
-          docker compose exec broker /opt/kafka/bin/kafka-topics.sh \
-            --bootstrap-server localhost:9092 --create --if-not-exists \
-            --topic $E2E_ERROR_TOPIC --partitions 1 --replication-factor 1
-
-      - name: Start timebridge
-        run: |
-          BACKEND=${{ matrix.backend }} \
-          KAFKA_ERROR_TOPIC=$E2E_ERROR_TOPIC \
-          SCHEDULER_POLL_INTERVAL_SECONDS=1 LOG_LEVEL=debug KAFKA_TOPIC=$E2E_INPUT_TOPIC \
-            docker compose up -d --build --scale timebridge=${{ matrix.scale }} timebridge
-
-          # Wait for timebridge to subscribe to the input topic before tests start.
-          # "Successfully subscribed" is logged at DEBUG level after Kafka consumer setup.
-          echo "Waiting for timebridge to subscribe to Kafka..."
-          for i in $(seq 1 30); do
-            docker compose logs timebridge 2>&1 | grep -q "Successfully subscribed" && break
-            sleep 1
-          done
-          docker compose logs timebridge 2>&1 | grep -q "Successfully subscribed" \
-            || { echo "ERROR: timebridge did not subscribe within 30s"; docker compose logs timebridge; exit 1; }
-
-      - name: Run e2e tests
-        run: CGO_ENABLED=1 go test -v -timeout 120s -count=1 ./e2e/
-
-      - name: Show logs on failure
-        if: failure()
-        run: |
-          docker compose logs timebridge
-          docker compose logs broker
-
-      - name: Teardown
-        if: always()
-        run: docker compose down -v
-
-  # ---------------------------------------------------------------------------
-  # Job 3: semantic-release
-  # Outputs: version (e.g. "v1.2.3"), released ("true"/"false")
-  # ---------------------------------------------------------------------------
-  semantic-release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: [test, e2e]
-    outputs:
-      version: ${{ steps.release.outputs.version }}
-      released: ${{ steps.release.outputs.released }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
+          persist-credentials: false
           fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          node-version: '22'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run semantic-release
-        id: release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          npx semantic-release
-
-          git fetch --tags
-
-          TAG=$(git tag --points-at HEAD 2>/dev/null | head -n1)
-          if [ -n "$TAG" ]; then
-            echo "released=true"  >> $GITHUB_OUTPUT
-            echo "version=${TAG}" >> $GITHUB_OUTPUT
-            echo "New release: ${TAG}"
-          else
-            echo "released=false" >> $GITHUB_OUTPUT
-            echo "version="       >> $GITHUB_OUTPUT
-            echo "No new release created."
-          fi
-
-  # ---------------------------------------------------------------------------
-  # Job 4: build-binaries (matrix: amd64 + arm64)
-  # NOTE: ubuntu-24.04-arm is free for public repos; paid plan required for
-  # private repos.
-  # ---------------------------------------------------------------------------
-  build-binaries:
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    needs: semantic-release
-    if: needs.semantic-release.outputs.released == 'true'
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-            goarch: amd64
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            goarch: arm64
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+          go-version: "1.26.x"
+          check-latest: true
+          # A release builds from a clean module cache, not one a PR wrote.
+          cache: false
+      # The C compiler for both architectures (.goreleaser.yaml).
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          ref: ${{ needs.semantic-release.outputs.version }}
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26'
-          cache: true
-
-      - name: Build binary
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.version }}
-        run: |
-          mkdir -p dist
-          CGO_ENABLED=1 GOOS=linux GOARCH=${{ matrix.goarch }} \
-            go build \
-              -ldflags="-s -w -X main.version=${VERSION}" \
-              -o dist/kafka-timebridge-linux-${{ matrix.arch }} \
-              ./cmd
-
-      - name: Compress binary
-        run: |
-          cd dist
-          tar -czf kafka-timebridge-linux-${{ matrix.arch }}.tar.gz \
-              kafka-timebridge-linux-${{ matrix.arch }}
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: binary-linux-${{ matrix.arch }}
-          path: dist/kafka-timebridge-linux-${{ matrix.arch }}.tar.gz
-          retention-days: 1
-
-  # ---------------------------------------------------------------------------
-  # Job 5: upload-binaries
-  # ---------------------------------------------------------------------------
-  upload-binaries:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs:
-      - semantic-release
-      - build-binaries
-    if: needs.semantic-release.outputs.released == 'true'
-    steps:
-      - name: Download all binary artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: binary-linux-*
-          merge-multiple: true
-          path: dist/
-
-      - name: Upload binaries to GitHub Release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.semantic-release.outputs.version }}
-        run: |
-          ls -lh dist/
-          gh release upload "${VERSION}" dist/*.tar.gz \
-            --repo ${{ github.repository }} \
-            --clobber
-
-  # ---------------------------------------------------------------------------
-  # Job 6: docker-build (matrix: native amd64 + arm64, no QEMU)
-  # Each leg builds for its own platform natively and pushes by digest only.
-  # ---------------------------------------------------------------------------
-  docker-build:
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    needs: semantic-release
-    if: needs.semantic-release.outputs.released == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            runner: ubuntu-latest
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - name: Prepare platform pair
-        run: |
-          platform=${{ matrix.platform }}
-          echo "PLATFORM_PAIR=${platform//\//-}" >> $GITHUB_ENV
-
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.semantic-release.outputs.version }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+          version: 0.17.1
+          use-cache: false
+      # The arm64 image runs apk while it builds.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push by digest
-        id: build
-        uses: docker/build-push-action@v7
+      # syft, for the SBOMs GoReleaser writes.
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      # The highest release tag, prereleases aside: only it is Latest, not a
+      # patch to an older line.
+      - id: latest
+        run: echo "tag=$(git tag --list 'v*' --sort=-v:refname | grep -m1 -v -F -e -)" >> "$GITHUB_OUTPUT"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          push: true
-          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true
-          build-args: |
-            VERSION=${{ needs.semantic-release.outputs.version }}
-          cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
-          cache-to: type=gha,scope=${{ env.PLATFORM_PAIR }},mode=max
-
-      - name: Export digest
-        run: |
-          mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
-
-      - name: Upload digest artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: digests-${{ env.PLATFORM_PAIR }}
-          path: /tmp/digests/*
-          retention-days: 1
-
-  # ---------------------------------------------------------------------------
-  # Job 7: docker-merge — combine per-platform digests into a manifest list
-  # ---------------------------------------------------------------------------
-  docker-merge:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs:
-      - semantic-release
-      - docker-build
-    if: needs.semantic-release.outputs.released == 'true'
-    steps:
-      - name: Download digests
-        uses: actions/download-artifact@v8
-        with:
-          pattern: digests-*
-          merge-multiple: true
-          path: /tmp/digests
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create manifest list and push
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.version }}
-          REPO: ghcr.io/${{ github.repository }}
-        working-directory: /tmp/digests
-        run: |
-          docker buildx imagetools create \
-            --tag "${REPO}:latest" \
-            --tag "${REPO}:${VERSION}" \
-            $(printf "${REPO}@sha256:%s " *)
-
-  # ---------------------------------------------------------------------------
-  # Job 8: update-release-notes
-  # ---------------------------------------------------------------------------
-  update-release-notes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs:
-      - semantic-release
-      - upload-binaries
-      - docker-merge
-    if: needs.semantic-release.outputs.released == 'true'
-    steps:
-      - name: Append Docker info to release notes
+          version: v2.20.6
+          args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.semantic-release.outputs.version }}
-          REPO: ${{ github.repository }}
-        run: |
-          CURRENT_BODY=$(gh release view "${VERSION}" \
-            --repo "${REPO}" \
-            --json body \
-            --jq '.body')
-
-          DOWNLOADS_SECTION=$(printf '\n## Downloads\n\n| Platform | Binary |\n|----------|--------|\n| Linux amd64 | [kafka-timebridge-linux-amd64.tar.gz](https://github.com/%s/releases/download/%s/kafka-timebridge-linux-amd64.tar.gz) |\n| Linux arm64 | [kafka-timebridge-linux-arm64.tar.gz](https://github.com/%s/releases/download/%s/kafka-timebridge-linux-arm64.tar.gz) |\n' \
-            "${REPO}" "${VERSION}" "${REPO}" "${VERSION}")
-
-          DOCKER_SECTION=$(printf '\n## Docker\n\n```sh\ndocker pull ghcr.io/%s:%s\n```\n\n**Supported platforms:** `linux/amd64`, `linux/arm64`\n' \
-            "${REPO}" "${VERSION}")
-
-          printf '%s%s%s' "${CURRENT_BODY}" "${DOWNLOADS_SECTION}" "${DOCKER_SECTION}" | \
-            gh release edit "${VERSION}" \
-              --repo "${REPO}" \
-              --notes-file -
+          LATEST_TAG: ${{ steps.latest.outputs.tag }}
+      # Where each archive came from: `gh attestation verify` checks it.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz

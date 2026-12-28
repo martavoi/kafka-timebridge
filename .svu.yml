@@ -1,0 +1,4 @@
+# svu picks the next version from the tags of the current branch only, so
+# `svu patch` on a release/vX.Y branch gives the next patch of that line.
+tag:
+  mode: current

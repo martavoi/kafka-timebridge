@@ -1,175 +1,66 @@
 # Contributing to Kafka Timebridge
 
-## Commit Messages
-
-This project uses [Conventional Commits](https://www.conventionalcommits.org/). Commit messages are the sole source of truth for versioning and changelog generation — semantic-release reads them to decide whether to cut a patch, minor, or major release.
-
-Every commit must follow this format:
-
-```
-<type>(<optional scope>): <short description>
-
-<optional body>
-
-<optional footer>
-```
-
-### Allowed Types
-
-| Type | Triggers Release | Description |
-|------|-----------------|-------------|
-| `feat` | minor | A new feature |
-| `fix` | patch | A bug fix |
-| `perf` | patch | A performance improvement |
-| `refactor` | patch | Code restructuring without behaviour change |
-| `revert` | patch | Reverts a previous commit |
-| `docs` | — | Documentation changes only |
-| `style` | — | Formatting, whitespace, missing semicolons |
-| `chore` | — | Maintenance tasks (deps, tooling) |
-| `test` | — | Adding or fixing tests |
-| `build` | — | Build system or external dependency changes |
-| `ci` | — | CI configuration changes |
-
-### Breaking Changes
-
-Add `BREAKING CHANGE:` to the commit footer, or append `!` after the type. Either triggers a **major** release.
-
-```
-feat!: remove legacy flat config support
-
-BREAKING CHANGE: the --config-file flag no longer accepts flat JSON format.
-Use the nested format documented in README.md instead.
-```
-
-### Scopes (Optional)
-
-Scopes provide additional context. Use the relevant subsystem:
-
-```
-feat(couchbase): add TTL support for stored messages
-fix(kafka): handle rebalance during long-running delivery
-```
-
-### Examples
-
-Good:
-```
-feat: add per-topic retry backoff configuration
-fix: prevent duplicate delivery on consumer rebalance
-docs: document KAFKA_GROUP_ID environment variable
-ci: add ARM64 matrix build
-```
-
-Bad (will fail the PR check):
-```
-update stuff
-WIP
-fixed bug
-```
-
-## Pull request checks
-
-Pull requests targeting `main` run the GitHub Actions workflow **PR Check** (see [.github/workflows/pr-check.yml](.github/workflows/pr-check.yml)). Each job must succeed before merge.
-
-| Job | What it runs |
-|-----|----------------|
-| **lint** | [golangci-lint](https://golangci-lint.run/) on the repo (config: [.golangci.yml](.golangci.yml)), using Go **1.26** |
-| **commitlint** | Validates **every commit** in the PR (from base branch tip to PR head) against [commitlint.config.js](commitlint.config.js) |
-| **test** | `go test -short ./...` |
-| **build** | `CGO_ENABLED=1 go build -o /dev/null ./cmd` |
-
-In the GitHub UI, these appear as separate checks under the **PR Check** workflow.
-
-## Release checks
-
-On push to `main`, the **Release** workflow (see [.github/workflows/release.yml](.github/workflows/release.yml)) runs additional checks before publishing a release:
-
-| Job | What it runs |
-|-----|----------------|
-| **test** | `go test -short ./...` |
-| **e2e** | Full end-to-end test — builds the image from source, starts Kafka and timebridge via Docker Compose, produces a scheduled message, and asserts delivery on the destination topic |
-| **semantic-release** | Only runs if both `test` and `e2e` pass; determines version and publishes the release |
-
-## Pull request process
+## Making a change
 
 1. Branch from `main`.
-2. Make your changes with well-formed commits (see above).
-3. Open a PR — all four jobs in **PR Check** must pass, including commitlint on the full commit range.
+2. Make the change, and run `make lint test` (and `make e2e` when it touches message handling, a backend or the image).
+3. Open a pull request. It merges once every check below passes.
 
-## Local validation
+Commit messages have no required format: say what changes and why. The release notes list them.
 
-Mirror CI before you push:
+## Checks
 
-```sh
-# Lint (install: https://golangci-lint.run/welcome/install/ )
-golangci-lint run
+CI ([ci.yml](.github/workflows/ci.yml)) runs on every pull request, on `main`, and again on the tagged commit before a release. It calls the same `make` targets you run.
 
-# Tests and build (match PR Check)
-go test -short ./...
-CGO_ENABLED=1 go build -o /dev/null ./cmd
-```
+| Check | What it runs | Locally |
+|-----|----------------|---|
+| **lint** | `go mod tidy -diff` and [golangci-lint](https://golangci-lint.run/) ([.golangci.yml](.golangci.yml)) | `make lint` |
+| **test** | Unit tests with the race detector | `make test` |
+| **build** | A GoReleaser snapshot: both binaries and the image, scanned by Trivy | `make snapshot` |
+| **e2e** (memory, mongodb, couchbase) | The whole message lifecycle against a real broker | `make e2e BACKEND=mongodb SCALE=2` |
+| **govulncheck**, **osv-scanner** | Known vulnerabilities in the code we call, and in `go.mod` | `make vuln` |
+| **trivy** | Vulnerabilities, secrets and misconfigurations in the repository | |
+| **zizmor**, **actionlint** | The workflows' security and correctness | |
+
+A lint finding is fixed in the code. Where one really doesn't apply, `//nolint:<linter> // why`.
+
+## Local setup
+
+- Go 1.26 with CGO (a C compiler), and [golangci-lint](https://golangci-lint.run/welcome/install/).
+- Docker with the Compose plugin, for `make e2e`.
+- [GoReleaser](https://goreleaser.com/install/), [Zig](https://ziglang.org/download/), [syft](https://github.com/anchore/syft) and Docker Buildx, for `make snapshot` only.
 
 ## E2E testing
 
-The e2e test covers the primary use case end-to-end: produce a scheduled message to the timebridge topic, wait for the scheduler to deliver it to the destination topic, and assert correctness.
-
-**What it tests:**
-- Full message lifecycle: consume → store in backend → deliver at scheduled time
-- Timebridge headers (`X-Timebridge-When`, `X-Timebridge-Where`) are stripped from delivered messages
-- Message is not delivered before its scheduled time
-
-**Requirements:** Docker (with Compose plugin).
+`make e2e` ([e2e/run.sh](e2e/run.sh)) starts a broker, a backend and timebridge with Docker Compose, runs [the tests](e2e/e2e_test.go) and tears everything down. It uses a Compose project of its own, so your local stack's data is left alone, but the ports must be free (9092, and the backend's).
 
 ```sh
-export E2E_BROKER=localhost:9092
-export E2E_INPUT_TOPIC=timebridge
-export E2E_DEST_TOPIC=e2e-destination
-
-# 1. Start broker
-docker compose up -d --wait broker
-
-# 2. Create topics
-docker compose exec broker /opt/kafka/bin/kafka-topics.sh \
-  --bootstrap-server localhost:9092 --create --if-not-exists \
-  --topic $E2E_INPUT_TOPIC --partitions 1 --replication-factor 1
-docker compose exec broker /opt/kafka/bin/kafka-topics.sh \
-  --bootstrap-server localhost:9092 --create --if-not-exists \
-  --topic $E2E_DEST_TOPIC --partitions 1 --replication-factor 1
-
-# 3. Start timebridge
-SCHEDULER_POLL_INTERVAL_SECONDS=1 LOG_LEVEL=debug KAFKA_TOPIC=$E2E_INPUT_TOPIC \
-  docker compose up -d --build timebridge
-
-# 4. Run tests
-CGO_ENABLED=1 go test -v -timeout 120s -count=1 ./e2e/
-
-# 5. Tear down
-docker compose down -v
+make e2e                              # in-memory backend, one instance
+make e2e BACKEND=mongodb SCALE=2      # as CI runs it
+make e2e BACKEND=couchbase SCALE=2
 ```
 
-The e2e tests skip automatically when `-short` is passed (`go test -short ./...`), following the same convention as backend integration tests.
+It checks that messages are consumed, stored and delivered at their time (not before, each once), that the timebridge headers are stripped, and that a message without them goes to the error topic. When a test fails, the containers' logs are printed.
 
-To inspect logs if a test fails:
+## Releasing
+
+A release is a tag. Push `vX.Y.Z` and [release.yml](.github/workflows/release.yml) runs CI on that commit, then [GoReleaser](.goreleaser.yaml) publishes the binaries, the image (`ghcr.io/martavoi/kafka-timebridge:vX.Y.Z`, and `latest` for the highest version) and the GitHub Release. You choose the version; [svu](https://github.com/caarlos0/svu) works out the number:
 
 ```sh
-docker compose logs timebridge
-docker compose logs broker
+git switch main && git pull --tags
+git tag "$(svu patch)"        # a fix; svu minor for a feature, svu major for a breaking change
+git push origin "$(svu current)"
 ```
 
-**Commit messages** — after `npm install`, validate the last commit:
+A release candidate: `git tag "$(svu minor --prerelease rc.1)"`. It is marked as a prerelease and `latest` stays where it is.
 
-```sh
-npx commitlint --edit
-```
+A patch to an older line: branch `release/vX.Y` from its last tag, `git cherry-pick -x` the fix from `main`, then `git tag "$(svu patch)"` on that branch and push both.
 
-Or a one-off message:
+## Dependencies
 
-```sh
-echo "feat: my new feature" | npx commitlint
-```
+[Dependabot](.github/dependabot.yml) opens grouped pull requests for Go modules, the Docker images and GitHub Actions, a week after a version is published (security fixes at once). They [merge by themselves](.github/workflows/dependabot-merge.yml) once every check passes, except updates of GitHub Actions, which a maintainer merges.
 
-To approximate the PR commit range locally (full history required):
+Dependabot can't move these, so bump them by hand:
 
-```sh
-npx commitlint --from origin/main --to HEAD --verbose
-```
+- in `ci.yml` and `release.yml`: the Go minor version, and the `version:` of golangci-lint, GoReleaser, Zig, Trivy and zizmor;
+- in the `Makefile`: govulncheck and osv-scanner.

@@ -10,6 +10,8 @@ kafka-timebridge
 test*
 
 # Build artifacts
+bin/
+dist/
 .vscode/
 .idea/
 *.log
@@ -17,6 +19,10 @@ test*
 # Git
 .git/
 .gitignore
+
+# Tooling
+.github/
+.claude/
 
 # Documentation
 README.md

@@ -31,11 +31,10 @@ gh run view "$RUN_ID" --repo martavoi/kafka-timebridge
 gh run view "$RUN_ID" --repo martavoi/kafka-timebridge --log-failed 2>&1 | head -200
 ```
 
-**Step 3 — If an e2e job failed, extract timebridge container logs from the "Show logs on failure" step:**
+**Step 3 — If an e2e job failed, extract timebridge container logs printed at the end of the "make e2e" step:**
 ```sh
 gh run view "$RUN_ID" --repo martavoi/kafka-timebridge --log 2>&1 \
-  | grep -A 2000 "Show logs on failure" \
-  | grep "timebridge-1" \
+  | grep "timebridge-[0-9]" \
   | head -100
 ```
 

@@ -1,66 +1,69 @@
-# Weekly version updates. Enable Dependabot alerts + security updates in GitHub:
-# Settings → Code security → Dependabot (see README).
+# Dependabot: one entry per ecosystem, grouped into few PRs. A new release
+# waits a week, as a hijacked one is usually caught by then; security updates
+# don't wait. What it can't move is listed in CONTRIBUTING.md, Dependencies.
 version: 2
+
 updates:
+  # Go modules. A major version comes alone.
   - package-ecosystem: gomod
-    directory: "/"
+    directory: /
     schedule:
       interval: weekly
-      day: monday
-      time: "09:00"
-    open-pull-requests-limit: 10
-    labels:
-      - dependencies
-    commit-message:
-      prefix: "chore(deps): "
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
     groups:
-      go-minor-and-patch:
-        patterns:
-          - "*"
-        update-types:
-          - minor
-          - patch
-
-  - package-ecosystem: npm
-    directory: "/"
-    schedule:
-      interval: weekly
-      day: monday
-      time: "09:00"
-    open-pull-requests-limit: 5
-    labels:
-      - dependencies
+      go:
+        patterns: ["*"]
+        update-types: [minor, patch]
     commit-message:
-      prefix: "chore(deps): "
-      prefix-development: "chore(deps-dev): "
-    groups:
-      npm-development:
-        dependency-type: development
+      prefix: "[gomod] "
 
+  # Actions are pinned by SHA; Dependabot moves the pins and their version
+  # comments together.
   - package-ecosystem: github-actions
-    directory: "/"
+    directory: /
     schedule:
-      interval: weekly
-      day: monday
-      time: "09:00"
-    open-pull-requests-limit: 5
-    labels:
-      - dependencies
-    commit-message:
-      prefix: "chore(deps): "
+      interval: monthly
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
     groups:
-      github-actions:
-        patterns:
-          - "*"
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "[github-actions] "
 
+  # The Dockerfile's Go and Alpine images.
   - package-ecosystem: docker
-    directory: "/"
+    directory: /
     schedule:
       interval: weekly
-      day: monday
-      time: "09:00"
-    open-pull-requests-limit: 3
-    labels:
-      - dependencies
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
+    groups:
+      images:
+        patterns: ["*"]
     commit-message:
-      prefix: "chore(deps): "
+      prefix: "[docker] "
+
+  # The broker and databases the e2e tests run on. A database's major is a
+  # decision about what we support, not an update.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
+    groups:
+      e2e:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: mongo
+        update-types: ["version-update:semver-major"]
+      - dependency-name: couchbase/server
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "[docker-compose] "

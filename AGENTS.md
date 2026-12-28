@@ -1,6 +1,6 @@
 # Guidance for coding agents
 
-This file summarizes how the **kafka-timebridge** repo is structured and how changes are validated. For product behavior, configuration tables, and operations, use **[README.md](README.md)**. For commit format and pull-request checks, use **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+This file summarizes how the **kafka-timebridge** repo is structured and how changes are validated. For product behavior, configuration tables, and operations, use **[README.md](README.md)**. For the checks, e2e tests and releases, use **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ## What this project is
 
@@ -18,30 +18,30 @@ A Go daemon that consumes messages from a Kafka “timebridge” topic (with `X-
 
 ## Stack and constraints
 
-- **Go** `1.26` (see [`go.mod`](go.mod)). CI uses the same version.
+- **Go** `1.26` (see [`go.mod`](go.mod)). CI uses the newest patch of it.
 - **Kafka client**: `confluent-kafka-go` — **CGO is required** for builds that link librdkafka (CI uses `CGO_ENABLED=1`).
-- **Node/npm** is for tooling only (`commitlint`, `semantic-release`). Use `npm ci` when validating commits or editing JS config.
 
 ## Commands to run after code changes
 
-These mirror the **PR Check** workflow ([`.github/workflows/pr-check.yml`](.github/workflows/pr-check.yml)):
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) calls the same targets:
 
 ```sh
-golangci-lint run
-go test -short ./...
-CGO_ENABLED=1 go build -o /dev/null ./cmd
+make lint    # go mod tidy -diff, golangci-lint
+make test    # unit tests with the race detector
+make vuln    # after a dependency change
+make e2e BACKEND=mongodb SCALE=2   # after a change to message handling, a backend or the image
 ```
 
-Commit messages: see **Local validation** in [CONTRIBUTING.md](CONTRIBUTING.md) (`npm ci` then `npx commitlint`).
+A change is done when these pass. Fix a lint finding in the code rather than silence it.
 
-## Commits and pull requests
+## Releases
 
-- **Every commit** on a PR must satisfy [Conventional Commits](https://www.conventionalcommits.org/) per [CONTRIBUTING.md](CONTRIBUTING.md); **semantic-release** uses them for versioning and changelog.
-- PRs to `main` must pass: **lint** (golangci-lint), **commitlint**, **test** (`go test -short ./...`), **build** (`CGO_ENABLED=1 go build … ./cmd`).
+A pushed `vX.Y.Z` tag releases ([`.goreleaser.yaml`](.goreleaser.yaml), [CONTRIBUTING.md](CONTRIBUTING.md)). Never push a tag unless asked to.
 
 ## Conventions when editing
 
+- The acceptor stores a message's Kafka offset only after the backend has the message (`enable.auto.offset.store` is off): keep that order, or a crash loses messages.
 - Prefer small, task-focused diffs; follow naming and patterns in surrounding code.
-- New configuration usually touches [`timebridge/config.go`](timebridge/config.go) and flag registration in [`cmd/main.go`](cmd/main.go) (env vars + CLI; flags override env).
+- A new setting is a field and a row in `settings` in [`timebridge/config.go`](timebridge/config.go), and its flag in [`cmd/main.go`](cmd/main.go). Flags override env.
 - A new storage backend should implement [`timebridge.Backend`](timebridge/backend.go) in a package under `timebridge/<backend>/`, with tests consistent with existing backends.
-- Linter config: [`.golangci.yml`](.golangci.yml) (note `errcheck` is intentionally disabled pending cleanup).
+- Linter config: [`.golangci.yml`](.golangci.yml).
