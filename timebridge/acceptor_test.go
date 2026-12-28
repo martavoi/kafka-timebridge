@@ -3,258 +3,130 @@ package timebridge
 import (
 	"errors"
 	"log/slog"
-	"testing"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-func TestAcceptor_remains_FutureTime(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
+var _ = Describe("Acceptor", func() {
+	acceptor := &Acceptor{logger: slog.New(slog.DiscardHandler)}
 
-	futureTime := time.Now().Add(1 * time.Hour)
-	result := acceptor.remains(futureTime)
+	Describe("the time that remains", func() {
+		It("is the time until a future moment", func() {
+			Expect(acceptor.remains(time.Now().Add(time.Hour))).To(BeNumerically("~", time.Hour, 100*time.Millisecond))
+		})
 
-	// Allow small tolerance due to test execution time
-	tolerance := 100 * time.Millisecond
-	expected := 1 * time.Hour
-	assert.InDelta(t, expected.Nanoseconds(), result.Nanoseconds(), float64(tolerance.Nanoseconds()),
-		"Should return remaining time for future timestamps")
-}
+		It("is zero from that moment on", func() {
+			Expect(acceptor.remains(time.Now())).To(BeZero())
+			Expect(acceptor.remains(time.Now().Add(-time.Hour))).To(BeZero())
+		})
+	})
 
-func TestAcceptor_remains_PastTime(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
+	Describe("the timebridge headers", func() {
+		contentType := kafka.Header{Key: "content-type", Value: []byte("application/json")}
+		when := func(value string) kafka.Header {
+			return kafka.Header{Key: HeaderTimebridgeWhen, Value: []byte(value)}
+		}
+		where := func(value string) kafka.Header {
+			return kafka.Header{Key: HeaderTimebridgeWhere, Value: []byte(value)}
+		}
 
-	pastTime := time.Now().Add(-1 * time.Hour)
-	result := acceptor.remains(pastTime)
+		DescribeTable("give the time and the topic, apart from the message's own headers",
+			func(value string, own ...kafka.Header) {
+				at, topic, headers, err := acceptor.timebridgeHeaders(append([]kafka.Header{when(value), where("alerts")}, own...))
 
-	assert.Equal(t, time.Duration(0), result, "Should return 0 for past timestamps")
-}
+				Expect(err).NotTo(HaveOccurred())
+				Expect(at).To(BeTemporally("==", time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)))
+				Expect(topic).To(Equal("alerts"))
+				Expect(headers).To(HaveLen(len(own)))
+				for i, h := range own {
+					Expect(headers[i]).To(Equal(Header{Key: h.Key, Value: h.Value}))
+				}
+			},
+			Entry("in UTC", "2024-01-01T12:00:00Z"),
+			Entry("ahead of UTC", "2024-01-01T15:00:00+03:00"),
+			Entry("behind UTC", "2024-01-01T07:00:00-05:00"),
+			Entry("with other headers", "2024-01-01T12:00:00Z", contentType, kafka.Header{Key: "correlation-id", Value: []byte("abc-123")}),
+		)
 
-func TestAcceptor_remains_CurrentTime(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
+		DescribeTable("are refused, by name, when one can't be used",
+			func(refused, topic string, headers ...kafka.Header) {
+				_, gotTopic, own, err := acceptor.timebridgeHeaders(append(headers, contentType))
 
-	currentTime := time.Now()
-	result := acceptor.remains(currentTime)
+				Expect(err).To(MatchError(ContainSubstring(refused)))
+				Expect(gotTopic).To(Equal(topic))
+				Expect(own).To(HaveExactElements(Header{Key: contentType.Key, Value: contentType.Value}))
+			},
+			Entry("no time", HeaderTimebridgeWhen, "alerts", where("alerts")),
+			Entry("an empty time", HeaderTimebridgeWhen, "alerts", when(""), where("alerts")),
+			Entry("not a time", HeaderTimebridgeWhen, "alerts", when("tomorrow"), where("alerts")),
+			Entry("no topic", HeaderTimebridgeWhere, "", when("2024-01-01T12:00:00Z")),
+			Entry("an empty topic", HeaderTimebridgeWhere, "", when("2024-01-01T12:00:00Z"), where("")),
+		)
+	})
 
-	assert.Equal(t, time.Duration(0), result, "Should return 0 for current time")
-}
+	// No blank header between them.
+	It("sends the error topic the original headers and the error, nothing else", func() {
+		original := kafka.Header{Key: "trace-id", Value: []byte("abc")}
 
-func TestAcceptor_timebridgeHeaders_ValidHeaders(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
+		Expect(errorTopicHeaders([]kafka.Header{original}, errors.New("boom"))).To(HaveExactElements(
+			original,
+			kafka.Header{Key: HeaderTimebridgeError, Value: []byte("boom")},
+		))
+	})
 
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("2024-01-01T15:00:00+03:00")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("notifications")},
-		{Key: "content-type", Value: []byte("application/json")},
-		{Key: "correlation-id", Value: []byte("abc-123")},
-	}
+	Describe("a message from Kafka", func() {
+		const in, errorTopic = "in", "errors"
+		trace := kafka.Header{Key: "trace-id", Value: []byte("abc")}
 
-	when, where, messageHeaders, err := acceptor.timebridgeHeaders(headers)
+		var (
+			broker  mockKafka
+			backend *fakeBackend
+		)
 
-	require.NoError(t, err)
+		BeforeEach(func() {
+			broker, backend = startKafka(in, errorTopic), &fakeBackend{}
+			acceptor, err := NewAcceptorWithErrorTopic(slog.New(slog.DiscardHandler), broker.subscribe(in), backend, broker.producer, errorTopic, 100)
+			Expect(err).NotTo(HaveOccurred())
+			inBackground(acceptor.Run)
+		})
 
-	expectedTime, _ := time.Parse(time.RFC3339, "2024-01-01T15:00:00+03:00")
-	assert.True(t, when.Equal(expectedTime), "When time should match expected")
-	assert.Equal(t, "notifications", where)
+		send := func(headers ...kafka.Header) {
+			GinkgoHelper()
+			topic := in
+			Expect(broker.producer.Produce(&kafka.Message{
+				TopicPartition: kafka.TopicPartition{Topic: &topic, Partition: 0},
+				Key:            []byte("key"),
+				Value:          []byte("hello"),
+				Headers:        headers,
+			}, nil)).To(Succeed())
+		}
 
-	expectedHeaders := []Header{
-		{Key: "content-type", Value: []byte("application/json")},
-		{Key: "correlation-id", Value: []byte("abc-123")},
-	}
-	assert.Equal(t, expectedHeaders, messageHeaders)
-}
+		It("is saved for its time and topic", func() {
+			when := time.Now().Add(time.Hour).Truncate(time.Second)
+			send(trace,
+				kafka.Header{Key: HeaderTimebridgeWhen, Value: []byte(when.Format(time.RFC3339))},
+				kafka.Header{Key: HeaderTimebridgeWhere, Value: []byte("out")})
 
-func TestAcceptor_timebridgeHeaders_MissingWhenHeader(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
+			Eventually(backend.saved).WithTimeout(30 * time.Second).Should(HaveExactElements(And(
+				HaveField("Key", []byte("key")),
+				HaveField("Value", []byte("hello")),
+				HaveField("Headers", HaveExactElements(Header{Key: trace.Key, Value: trace.Value})),
+				HaveField("When", BeTemporally("==", when)),
+				HaveField("Where", "out"),
+			)))
+		})
 
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhere, Value: []byte("notifications")},
-		{Key: "content-type", Value: []byte("application/json")},
-	}
+		It("goes to the error topic, with the reason, when it can't be scheduled", func() {
+			send(trace)
 
-	_, where, messageHeaders, err := acceptor.timebridgeHeaders(headers)
+			rejected := receive(broker.subscribe(errorTopic))
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), HeaderTimebridgeWhen)
-	assert.Equal(t, "notifications", where)
-
-	expectedHeaders := []Header{
-		{Key: "content-type", Value: []byte("application/json")},
-	}
-	assert.Equal(t, expectedHeaders, messageHeaders)
-}
-
-func TestAcceptor_timebridgeHeaders_MissingWhereHeader(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("2024-01-01T15:00:00+03:00")},
-		{Key: "content-type", Value: []byte("application/json")},
-	}
-
-	_, where, messageHeaders, err := acceptor.timebridgeHeaders(headers)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), HeaderTimebridgeWhere)
-	assert.Empty(t, where)
-
-	expectedHeaders := []Header{
-		{Key: "content-type", Value: []byte("application/json")},
-	}
-	assert.Equal(t, expectedHeaders, messageHeaders)
-}
-
-func TestAcceptor_timebridgeHeaders_InvalidWhenFormat(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("invalid-date-format")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("notifications")},
-	}
-
-	_, where, messageHeaders, err := acceptor.timebridgeHeaders(headers)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), HeaderTimebridgeWhen)
-	assert.Equal(t, "notifications", where)
-	assert.Empty(t, messageHeaders)
-}
-
-func TestAcceptor_timebridgeHeaders_OnlyTimebridgeHeaders(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("2024-01-01T15:00:00Z")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("alerts")},
-	}
-
-	when, where, messageHeaders, err := acceptor.timebridgeHeaders(headers)
-
-	require.NoError(t, err)
-
-	expectedTime, _ := time.Parse(time.RFC3339, "2024-01-01T15:00:00Z")
-	assert.True(t, when.Equal(expectedTime), "When time should match expected")
-	assert.Equal(t, "alerts", where)
-	assert.Empty(t, messageHeaders, "Should have no other headers")
-}
-
-func TestAcceptor_timebridgeHeaders_EmptyWhenValue(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("notifications")},
-	}
-
-	_, where, messageHeaders, err := acceptor.timebridgeHeaders(headers)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), HeaderTimebridgeWhen)
-	assert.Equal(t, "notifications", where)
-	assert.Empty(t, messageHeaders)
-}
-
-func TestAcceptor_timebridgeHeaders_EmptyWhereValue(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("2024-01-01T15:00:00Z")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("")},
-	}
-
-	_, where, messageHeaders, err := acceptor.timebridgeHeaders(headers)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), HeaderTimebridgeWhere)
-	assert.Empty(t, where)
-	assert.Empty(t, messageHeaders)
-}
-
-func TestAcceptor_timebridgeHeaders_UTC_Time(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("2024-01-01T12:00:00Z")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("test-topic")},
-	}
-
-	when, _, _, err := acceptor.timebridgeHeaders(headers)
-	require.NoError(t, err)
-
-	expectedTime, _ := time.Parse(time.RFC3339, "2024-01-01T12:00:00Z")
-	assert.True(t, when.UTC().Equal(expectedTime),
-		"UTC time should be parsed correctly")
-}
-
-func TestAcceptor_timebridgeHeaders_PlusThreeTimezone(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("2024-01-01T15:00:00+03:00")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("test-topic")},
-	}
-
-	when, _, _, err := acceptor.timebridgeHeaders(headers)
-	require.NoError(t, err)
-
-	expectedTime, _ := time.Parse(time.RFC3339, "2024-01-01T12:00:00Z")
-	assert.True(t, when.UTC().Equal(expectedTime),
-		"Timezone +03:00 should convert correctly to UTC")
-}
-
-func TestAcceptor_timebridgeHeaders_MinusFiveTimezone(t *testing.T) {
-	acceptor := &Acceptor{
-		logger: slog.Default(),
-	}
-
-	headers := []kafka.Header{
-		{Key: HeaderTimebridgeWhen, Value: []byte("2024-01-01T07:00:00-05:00")},
-		{Key: HeaderTimebridgeWhere, Value: []byte("test-topic")},
-	}
-
-	when, _, _, err := acceptor.timebridgeHeaders(headers)
-	require.NoError(t, err)
-
-	expectedTime, _ := time.Parse(time.RFC3339, "2024-01-01T12:00:00Z")
-	assert.True(t, when.UTC().Equal(expectedTime),
-		"Timezone -05:00 should convert correctly to UTC")
-}
-
-func TestErrorTopicHeaders(t *testing.T) {
-	original := []kafka.Header{{Key: "trace-id", Value: []byte("abc")}}
-
-	headers := errorTopicHeaders(original, errors.New("boom"))
-
-	// Exactly the original headers and the error: no blank header between them.
-	assert.Equal(t, []kafka.Header{
-		{Key: "trace-id", Value: []byte("abc")},
-		{Key: HeaderTimebridgeError, Value: []byte("boom")},
-	}, headers)
-}
+			Expect(string(rejected.Key)).To(Equal("key"))
+			Expect(rejected.Headers).To(HaveExactElements(trace, HaveField("Key", HeaderTimebridgeError)))
+			Expect(backend.saved()).To(BeEmpty())
+		})
+	})
+})

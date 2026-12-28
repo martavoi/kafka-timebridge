@@ -27,7 +27,7 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) calls the same targe
 
 ```sh
 make lint    # go mod tidy -diff, golangci-lint
-make test    # unit tests with the race detector
+make test    # Ginkgo specs with the race detector
 make vuln    # after a dependency change
 make e2e BACKEND=mongodb SCALE=2   # after a change to message handling, a backend or the image
 ```
@@ -43,5 +43,6 @@ A pushed `vX.Y.Z` tag releases ([`.goreleaser.yaml`](.goreleaser.yaml), [CONTRIB
 - The acceptor stores a message's Kafka offset only after the backend has the message (`enable.auto.offset.store` is off): keep that order, or a crash loses messages.
 - Prefer small, task-focused diffs; follow naming and patterns in surrounding code.
 - A new setting is a field and a row in `settings` in [`timebridge/config.go`](timebridge/config.go), and its flag in [`cmd/main.go`](cmd/main.go). Flags override env.
-- A new storage backend should implement [`timebridge.Backend`](timebridge/backend.go) in a package under `timebridge/<backend>/`, with tests consistent with existing backends.
+- A new storage backend should implement [`timebridge.Backend`](timebridge/backend.go) in a package under `timebridge/<backend>/`, whose suite runs the shared specs in [`timebridge/backendtest`](timebridge/backendtest/).
+- Tests are [Ginkgo](https://onsi.github.io/ginkgo/) specs with Gomega assertions. A bug fix comes with a spec that fails without it. Specs that need a database are labelled `integration`. `foo_test.go` holds the specs of `foo.go`; `<package>_suite_test.go` starts the suite and holds what its specs share.
 - Linter config: [`.golangci.yml`](.golangci.yml).

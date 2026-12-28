@@ -91,4 +91,4 @@ for _ in $(seq 1 30); do
 done
 [ -n "$subscribed" ] || { echo "timebridge did not subscribe within 30s" >&2; exit 1; }
 
-CGO_ENABLED=1 go test -v -timeout 120s -count=1 ./e2e/
+CGO_ENABLED=1 go tool ginkgo -v --timeout 180s ./e2e

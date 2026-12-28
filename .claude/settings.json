@@ -4,11 +4,19 @@
     "cobra-viper@go-skills": true,
     "go-release@go-skills": true,
     "gopls-lsp@claude-plugins-official": true,
+    "ginkgo@ginkgo": true,
+    "gomega@gomega": true,
     "mongodb@mongodb-plugins": true
   },
   "extraKnownMarketplaces": {
     "go-skills": {
       "source": { "source": "github", "repo": "spf13/go-skills" }
+    },
+    "ginkgo": {
+      "source": { "source": "github", "repo": "onsi/ginkgo" }
+    },
+    "gomega": {
+      "source": { "source": "github", "repo": "onsi/gomega" }
     },
     "mongodb-plugins": {
       "source": { "source": "github", "repo": "mongodb/agent-skills" }

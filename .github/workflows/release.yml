@@ -15,6 +15,9 @@ jobs:
   ci:
     permissions:
       contents: read
+      # What its coverage job asks for.
+      pull-requests: read
+      actions: read
     # Not the newer $/ form: actionlint doesn't accept it yet, and a whole
     # workflow called this way never reads the runner's files.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]

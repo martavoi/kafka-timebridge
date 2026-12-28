@@ -1,8 +1,8 @@
 # golangci-lint (v2 schema): the standard analyzers plus bug, security and
 # style linters. A finding is fixed in the code, not silenced; nolintlint
 # keeps any //nolint specific and explained. Left off, as there is nothing
-# here for them: ginkgolinter (plain go test), rowserrcheck and sqlclosecheck
-# (no database/sql), spancheck (no tracing).
+# here for them: rowserrcheck and sqlclosecheck (no database/sql), spancheck
+# (no tracing).
 version: "2"
 
 linters:
@@ -60,6 +60,8 @@ linters:
     - usetesting # t.Context and t.TempDir in tests
     - wastedassign # assignments never read
     - whitespace # leading/trailing whitespace
+    # Ginkgo and Gomega
+    - ginkgolinter # idiomatic Gomega assertions
   settings:
     depguard:
       rules:
@@ -71,6 +73,8 @@ linters:
               desc: "use the standard errors package and fmt.Errorf with %w"
             - pkg: log$
               desc: "log with log/slog"
+            - pkg: github.com/stretchr/testify
+              desc: "specs are Ginkgo, assertions Gomega"
     gocognit:
       min-complexity: 30
     exhaustive:
@@ -85,6 +89,11 @@ linters:
     presets:
       - comments
       - std-error-handling
+    rules:
+      # Ginkgo specs dot-import Ginkgo and Gomega, as their DSL is written to be read.
+      - path: _test\.go|timebridge/backendtest/
+        linters: [revive, staticcheck]
+        text: "dot.imports"
 
 formatters:
   enable:

@@ -15,7 +15,8 @@ CI ([ci.yml](.github/workflows/ci.yml)) runs on every pull request, on `main`, a
 | Check | What it runs | Locally |
 |-----|----------------|---|
 | **lint** | `go mod tidy -diff` and [golangci-lint](https://golangci-lint.run/) ([.golangci.yml](.golangci.yml)) | `make lint` |
-| **test** | Unit tests with the race detector | `make test` |
+| **test** | [Ginkgo](https://onsi.github.io/ginkgo/) specs with the race detector | `make test` |
+| **coverage** | Unit tests run at least 80% of the lines you change ([.octocov.yml](.octocov.yml)) | `make test`, then `go tool cover -html=coverage.out` |
 | **build** | A GoReleaser snapshot: both binaries and the image, scanned by Trivy | `make snapshot` |
 | **e2e** (memory, mongodb, couchbase) | The whole message lifecycle against a real broker | `make e2e BACKEND=mongodb SCALE=2` |
 | **govulncheck**, **osv-scanner** | Known vulnerabilities in the code we call, and in `go.mod` | `make vuln` |
@@ -63,5 +64,5 @@ A patch to an older line: branch `release/vX.Y` from its last tag, `git cherry-p
 Dependabot can't move these, so bump them by hand:
 
 - the Go minor version, in `ci.yml`, `release.yml` and the `Dockerfile` together;
-- in `ci.yml` and `release.yml`: the `version:` of golangci-lint, GoReleaser, Zig, Trivy and zizmor;
+- in `ci.yml` and `release.yml`: the `version:` of golangci-lint, GoReleaser, Zig, Trivy, zizmor and octocov;
 - in the `Makefile`: govulncheck and osv-scanner.

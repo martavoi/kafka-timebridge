@@ -58,6 +58,37 @@ jobs:
           check-latest: true
           cache: false
       - run: make test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.out
+          if-no-files-found: error
+
+  # Fails a pull request whose changed lines the unit tests don't run
+  # (.octocov.yml). On main it stores the report to compare with.
+  coverage:
+    needs: [test]
+    # Not on Dependabot's pushes: they change no code of ours. Skipped, it
+    # still passes as a required check.
+    if: ${{ github.event.sender.login != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Which pull request it is: its changed lines.
+      pull-requests: read
+      # The report of main.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+      - uses: k1LoW/octocov-action@a167dc0dee441b7ffc45e1b862ab55ec0d87f278 # v1.5.2
+        with:
+          version: v0.83.5
 
   # What a release would build: both binaries, and the image, scanned for
   # vulnerabilities in its base and handed to e2e, so the tests run what ships.

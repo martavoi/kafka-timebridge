@@ -1,0 +1,27 @@
+# octocov: coverage of the lines a pull request changes, as a required check
+# (ci.yml, coverage) with its numbers in the job summary, not a comment.
+coverage:
+  paths:
+    - coverage.out
+  # Covered by the e2e job on real services, which unit tests can't reach:
+  # the command's wiring, and the backends that need a database.
+  exclude:
+    - "cmd/**"
+    - "timebridge/couchbase/**"
+    - "timebridge/mongodb/**"
+  # New code is tested; old code isn't held to it until it changes.
+  acceptable: patch >= 80%
+summary:
+  if: true
+# The report is an artifact, not octocov.dev, which would need access to
+# this repository.
+viewer: artifact
+report:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+# Reading and storing reports in artifacts can take longer than the default
+# 30 seconds.
+timeout: 5min

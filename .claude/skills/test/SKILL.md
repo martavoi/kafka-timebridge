@@ -1,16 +1,22 @@
 ---
 name: test
-description: Run the kafka-timebridge unit/short tests. Use when the user asks to run tests, unit tests, or wants to check that nothing is broken after a change.
+description: Run the kafka-timebridge unit specs. Use when the user asks to run tests, unit tests, or wants to check that nothing is broken after a change.
 allowed-tools: Bash
 ---
 
-Run the kafka-timebridge short test suite (no external dependencies required):
+Run the kafka-timebridge unit specs (no external dependencies required):
 
 ```sh
 make test
 ```
 
-It runs with the race detector. `-short` skips all integration tests (Couchbase, MongoDB) and e2e tests that require a live broker.
+It runs the Ginkgo specs with the race detector, in parallel and in random order. One package, or the specs whose name matches:
+
+```sh
+CGO_ENABLED=1 go tool ginkgo --race --label-filter='!integration' --focus='oldest first' ./timebridge/memory
+```
+
+A failure in random order prints its seed: repeat it with `--seed`.
 
 After making code changes, also lint and build:
 
@@ -19,6 +25,5 @@ make lint build
 ```
 
 ## Notes
-- Integration tests (Couchbase/MongoDB backends) require a live instance and are skipped with `-short`.
-- E2e tests live in `./e2e/` and are skipped when `E2E_*` env vars are unset.
-- To run e2e tests, use the `/e2e` skill instead.
+- The specs labelled `integration` (Couchbase, MongoDB) need a live instance on localhost: `go tool ginkgo --label-filter=integration ./timebridge/mongodb`.
+- The e2e specs live in `./e2e/`: use the `/e2e` skill.

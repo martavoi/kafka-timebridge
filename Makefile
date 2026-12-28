@@ -13,10 +13,15 @@ lint:
 	go mod tidy -diff
 	golangci-lint run ./...
 
-# Unit tests with the race detector. -short skips the tests that need a
-# broker or a database: `make e2e` covers those paths.
+# The unit specs with the race detector, on every core and in random order;
+# coverage.out is for the patch coverage gate (.octocov.yml). Left out:
+# specs labelled integration, which need a database, and `make e2e`'s.
+# GORACE: the race detector otherwise sleeps a second as each process exits.
 test:
-	CGO_ENABLED=1 go test -race -short ./...
+	CGO_ENABLED=1 GORACE=atexit_sleep_ms=0 go tool ginkgo -r -p --randomize-all --randomize-suites \
+		--fail-on-pending --fail-on-empty --keep-going --race --trace \
+		--label-filter='!integration' --skip-package=e2e \
+		--cover --coverprofile=coverage.out
 
 # Known vulnerabilities: in the code the program calls, then in go.mod.
 # CI runs each as its own action.
