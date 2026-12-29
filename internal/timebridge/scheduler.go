@@ -7,6 +7,7 @@ import (
 
 	"github.com/cenkalti/backoff/v5"
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
+	"golang.org/x/sync/errgroup"
 )
 
 type Scheduler struct {
@@ -22,6 +23,9 @@ func NewScheduler(logger *slog.Logger, backend Backend, producer *kafka.Producer
 	return &Scheduler{logger: logger, backend: backend, producer: producer, errorTopic: errorTopic, config: config}
 }
 
+// Run delivers the messages that are due, batch after batch, until ctx is done:
+// it claims a batch in the backend, hands it to Kafka's producer, and awaits the
+// deliveries. Only then does it claim the next.
 func (s *Scheduler) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		batch, err := s.readBatch(ctx)
@@ -101,16 +105,29 @@ func (s *Scheduler) produce(message StoredMessage, deliveryChan chan kafka.Event
 	}, deliveryChan)
 }
 
-// awaitDeliveries reads a delivery report per produced message, and settles
-// each. Every message gets one: Kafka's client gives up on it in the end.
+// parallelSettles is how many messages are settled at once. Each takes a
+// request to the backend: enough to hide its latency, and little load for it.
+const parallelSettles = 16
+
+// awaitDeliveries waits for the delivery report of every produced message and
+// settles the messages, several at a time. It returns when all are settled.
+// Every message gets a report: Kafka's client gives up on it in the end.
 func (s *Scheduler) awaitDeliveries(ctx context.Context, deliveryChan <-chan kafka.Event, produced int) {
+	var group errgroup.Group
+	group.SetLimit(parallelSettles)
 	for range produced {
-		s.settle(ctx, <-deliveryChan)
+		event := <-deliveryChan
+		group.Go(func() error {
+			s.settle(ctx, event)
+			return nil
+		})
 	}
+	_ = group.Wait() // settle handles its own errors
 	s.logger.Debug("Batch finished", "total", produced)
 }
 
-// settle acts on a delivery report: a delivered message leaves the backend.
+// settle reads a delivery report: the message was either delivered or
+// undelivered, and each has a function that does what follows.
 func (s *Scheduler) settle(ctx context.Context, event kafka.Event) {
 	report, ok := event.(*kafka.Message)
 	if !ok {
@@ -128,12 +145,18 @@ func (s *Scheduler) settle(ctx context.Context, event kafka.Event) {
 		s.undelivered(ctx, logger, message, err)
 		return
 	}
+	s.delivered(ctx, logger, message)
+}
+
+// delivered removes a message Kafka has taken from the backend: it is done.
+func (s *Scheduler) delivered(ctx context.Context, logger *slog.Logger, message StoredMessage) {
 	logger.Info("Message delivered")
 	s.delete(ctx, logger, message)
 }
 
-// undelivered leaves a message in the backend, to be claimed again, unless no
-// retry can help: then the error topic takes it, if there is one.
+// undelivered decides what becomes of a message Kafka didn't take. It stays
+// in the backend, to be claimed and tried again once its claim expires. But if
+// no retry can help, and there is an error topic, it moves there.
 func (s *Scheduler) undelivered(ctx context.Context, logger *slog.Logger, message StoredMessage, reason error) {
 	// The destination doesn't exist, can't exist, or takes no message this large.
 	hopeless := hasCode(reason, kafka.ErrUnknownTopic, kafka.ErrUnknownTopicOrPart, kafka.ErrTopicException, kafka.ErrMsgSizeTooLarge)

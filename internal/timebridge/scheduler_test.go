@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
@@ -50,6 +51,23 @@ var _ = Describe("Scheduler", func() {
 		Expect(string(delivered.Value)).To(Equal("hello"))
 		Expect(delivered.Headers).To(HaveExactElements(HaveField("Key", "trace-id")))
 		Eventually(backend.saved).WithTimeout(5 * time.Second).Should(HaveExactElements(later))
+	})
+
+	It("delivers every message of a large batch once", func(ctx SpecContext) {
+		keys := make([]string, 50)
+		for i := range keys {
+			keys[i] = strconv.Itoa(i)
+			save(ctx, Message{Key: []byte(keys[i]), When: due.When, Where: out})
+		}
+		inBackground(scheduler.Run)
+
+		consumer := broker.subscribe(out)
+		delivered := make([]string, len(keys))
+		for i := range delivered {
+			delivered[i] = string(receive(consumer).Key)
+		}
+		Expect(delivered).To(ConsistOf(keys))
+		Eventually(backend.saved).WithTimeout(5 * time.Second).Should(BeEmpty())
 	})
 
 	It("goes on once the backend can be read again", func(ctx SpecContext) {

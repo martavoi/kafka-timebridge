@@ -268,7 +268,7 @@ With a persistent backend (`couchbase` or `mongodb`), you can run multiple timeb
 BACKEND=mongodb docker compose up --scale timebridge=2
 ```
 
-`COUCHBASE_CLAIM_TTL_SECONDS` / `MONGODB_CLAIM_TTL_SECONDS` (default `30`) is how long a claim lasts. If an instance dies mid-batch, another takes its messages after that time. Keep it above the time a batch takes, or messages are delivered twice. With Couchbase a batch takes one small request per message to claim it, 16 at a time, and with both backends one to delete it, one by one: from a distant data center, lower `SCHEDULER_MAX_BATCH_SIZE` or raise the TTL.
+`COUCHBASE_CLAIM_TTL_SECONDS` / `MONGODB_CLAIM_TTL_SECONDS` (default `30`) is how long a claim lasts. If an instance dies mid-batch, another takes its messages after that time. Keep it above the time a batch takes, or messages are delivered twice. With Couchbase a batch takes one small request per message to claim it, and with both backends one to delete it, 16 at a time: from a distant data center, lower `SCHEDULER_MAX_BATCH_SIZE` or raise the TTL.
 
 ## Running in Production
 
