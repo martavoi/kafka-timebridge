@@ -9,6 +9,7 @@ import (
 	"github.com/couchbase/gocb/v2"
 	"github.com/google/uuid"
 	"github.com/martavoi/kafka-timebridge/internal/timebridge"
+	"golang.org/x/sync/errgroup"
 )
 
 type MessageHeader struct {
@@ -106,16 +107,77 @@ func (s *Backend) Write(_ context.Context, m timebridge.Message) (*timebridge.St
 	}, nil
 }
 
+// parallelClaims is enough to hide the network latency of a claim, and little
+// load for any server.
+const parallelClaims = 16
+
+// candidate is a due message as it was read, before it is claimed.
+type candidate struct {
+	ID  string   `json:"id"`
+	CAS gocb.Cas `json:"cas"`
+	MessageDocument
+}
+
+func (c candidate) message() timebridge.StoredMessage {
+	headers := make([]timebridge.Header, len(c.Headers))
+	for i, h := range c.Headers {
+		headers[i] = timebridge.Header(h)
+	}
+	return timebridge.StoredMessage{
+		Message: timebridge.Message{
+			Key:     c.Key,
+			Value:   c.Value,
+			Headers: headers,
+			When:    time.Unix(c.When, 0).UTC(),
+			Where:   c.Where,
+		},
+		Key: c.ID,
+	}
+}
+
 // ReadBatch reads the due messages and claims each with the CAS it was read
 // with: if another instance changed the document since, that one has it.
-func (s *Backend) ReadBatch(_ context.Context, limit int) ([]timebridge.StoredMessage, error) {
-	bucket := s.cluster.Bucket(s.cfg.Bucket)
-	scope := bucket.Scope(s.cfg.Scope)
-	collection := scope.Collection(s.cfg.Collection)
-	keyspace := fmt.Sprintf("`%s`.`%s`.`%s`", bucket.Name(), scope.Name(), collection.Name())
-
+func (s *Backend) ReadBatch(ctx context.Context, limit int) ([]timebridge.StoredMessage, error) {
 	now := time.Now().Unix()
 	claimedUntil := now + int64(s.cfg.ClaimTTLSeconds)
+
+	candidates, err := s.candidates(now, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	claimed := make([]bool, len(candidates))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(parallelClaims)
+	for i, c := range candidates {
+		group.Go(func() error {
+			if err := groupCtx.Err(); err != nil {
+				return err // a claim failed, or the daemon stops: start no more
+			}
+			var err error
+			claimed[i], err = s.claim(c, claimedUntil)
+			return err
+		})
+	}
+	err = group.Wait()
+
+	var messages []timebridge.StoredMessage
+	for i, c := range candidates {
+		if claimed[i] {
+			messages = append(messages, c.message())
+		}
+	}
+	if len(messages) > 0 {
+		// Dropped, they would wait for their claims to expire. What failed is
+		// still due: the next batch tries it again.
+		return messages, nil
+	}
+	return nil, err
+}
+
+// candidates reads the messages that are due and unclaimed, oldest first.
+func (s *Backend) candidates(now int64, limit int) ([]candidate, error) {
+	keyspace := fmt.Sprintf("`%s`.`%s`.`%s`", s.cfg.Bucket, s.cfg.Scope, s.cfg.Collection)
 
 	rows, err := s.cluster.Query(
 		fmt.Sprintf(
@@ -134,45 +196,29 @@ func (s *Backend) ReadBatch(_ context.Context, limit int) ([]timebridge.StoredMe
 	}
 	defer rows.Close()
 
-	var docs []timebridge.StoredMessage
+	var candidates []candidate
 	for rows.Next() {
-		var row struct {
-			ID  string   `json:"id"`
-			CAS gocb.Cas `json:"cas"`
-			MessageDocument
-		}
-		if err := rows.Row(&row); err != nil {
+		var c candidate
+		if err := rows.Row(&c); err != nil {
 			return nil, err
 		}
-
-		_, err := collection.MutateIn(row.ID,
-			[]gocb.MutateInSpec{gocb.ReplaceSpec("claimed_until", claimedUntil, nil)},
-			&gocb.MutateInOptions{Cas: row.CAS, Timeout: time.Duration(s.cfg.UpsertTimeout) * time.Second})
-		// MutateIn reports a CAS mismatch as ErrDocumentExists.
-		if errors.Is(err, gocb.ErrCasMismatch) || errors.Is(err, gocb.ErrDocumentExists) || errors.Is(err, gocb.ErrDocumentNotFound) {
-			continue // claimed, or already delivered, by another instance
-		}
-		if err != nil {
-			return nil, err
-		}
-
-		headers := make([]timebridge.Header, len(row.Headers))
-		for i, h := range row.Headers {
-			headers[i] = timebridge.Header(h)
-		}
-		docs = append(docs, timebridge.StoredMessage{
-			Message: timebridge.Message{
-				Key:     row.Key,
-				Value:   row.Value,
-				Headers: headers,
-				When:    time.Unix(row.When, 0).UTC(),
-				Where:   row.Where,
-			},
-			Key: row.ID,
-		})
+		candidates = append(candidates, c)
 	}
+	return candidates, rows.Err()
+}
 
-	return docs, rows.Err()
+// claim says whether this instance got the message.
+func (s *Backend) claim(c candidate, claimedUntil int64) (bool, error) {
+	collection := s.cluster.Bucket(s.cfg.Bucket).Scope(s.cfg.Scope).Collection(s.cfg.Collection)
+
+	_, err := collection.MutateIn(c.ID,
+		[]gocb.MutateInSpec{gocb.ReplaceSpec("claimed_until", claimedUntil, nil)},
+		&gocb.MutateInOptions{Cas: c.CAS, Timeout: time.Duration(s.cfg.UpsertTimeout) * time.Second})
+	// MutateIn reports a CAS mismatch as ErrDocumentExists.
+	if errors.Is(err, gocb.ErrCasMismatch) || errors.Is(err, gocb.ErrDocumentExists) || errors.Is(err, gocb.ErrDocumentNotFound) {
+		return false, nil // claimed, or already delivered, by another instance
+	}
+	return err == nil, err
 }
 
 func (s *Backend) Delete(_ context.Context, key string) error {

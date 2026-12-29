@@ -2,8 +2,11 @@ package couchbase_test
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
 
+	"github.com/couchbase/gocb/v2"
 	"github.com/martavoi/kafka-timebridge/internal/timebridge"
 	"github.com/martavoi/kafka-timebridge/internal/timebridge/backendtest"
 	"github.com/martavoi/kafka-timebridge/internal/timebridge/couchbase"
@@ -58,6 +61,42 @@ var _ = Describe("Backend", Label("integration"), Ordered, ContinueOnFailure, fu
 	// It keeps whole seconds.
 	backendtest.Stores(time.Second, func(ctx context.Context) timebridge.Backend { return connect(ctx, 30) })
 	backendtest.Claims(connect)
+
+	It("loses no claimed message when another can't be claimed", func(ctx SpecContext) {
+		cluster, err := gocb.Connect(address, gocb.ClusterOptions{
+			Authenticator: gocb.PasswordAuthenticator{Username: server.Username(), Password: server.Password()},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() error { return cluster.Close(nil) })
+		// Queries read it, but Couchbase updates no part of a document this deep.
+		tooDeep := json.RawMessage(strings.Repeat("[", 40) + strings.Repeat("]", 40))
+		_, err = cluster.Bucket("timebridge").DefaultCollection().Upsert("unclaimable",
+			map[string]any{"a": tooDeep, "when": time.Now().Unix(), "claimed_until": 0}, nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		// Far longer than the spec takes: a message that is claimed but not returned stays away.
+		backend := connect(ctx, 120)
+		DeferCleanup(func(ctx SpecContext) error { return backend.Delete(ctx, "unclaimable") })
+		keys := make([]string, 20)
+		for i := range keys {
+			stored, err := backend.Write(ctx, timebridge.Message{When: time.Now().Add(-time.Hour), Where: "out"})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func(ctx SpecContext) error { return backend.Delete(ctx, stored.Key) })
+			keys[i] = stored.Key
+		}
+
+		var claimed []string
+		Eventually(func(ctx context.Context) []string {
+			batch, _ := backend.ReadBatch(ctx, 100) // fails once only the unclaimable is left
+			for _, m := range batch {
+				claimed = append(claimed, m.Key)
+			}
+			return claimed
+		}).WithContext(ctx).WithTimeout(15 * time.Second).WithPolling(100 * time.Millisecond).Should(ConsistOf(keys))
+		_, err = backend.ReadBatch(ctx, 100)
+		Expect(err).To(MatchError(gocb.ErrPathTooDeep))
+	})
+
 	backendtest.Refuses(21<<20, func(ctx context.Context) timebridge.Backend { return connect(ctx, 30) })
 })
 
